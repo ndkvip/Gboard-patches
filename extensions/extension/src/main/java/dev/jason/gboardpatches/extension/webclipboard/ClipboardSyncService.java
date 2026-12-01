@@ -1,22 +1,28 @@
 package dev.jason.gboardpatches.extension.webclipboard;
 
+import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.provider.MediaStore;
 import android.util.Log;
@@ -56,6 +62,10 @@ public final class ClipboardSyncService extends Service {
 
     private ClipboardManager serviceClipboardManager;
     private ClipboardManager.OnPrimaryClipChangedListener serviceClipboardListener;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private BroadcastReceiver unlockReceiver;
+    private volatile String pendingUnlockText;
+    private volatile ClipData pendingUnlockImageClip;
     private boolean foregroundRefused;
     private ClipboardSyncWebPortal webPortal;
     private int currentPortalPort;
@@ -174,6 +184,7 @@ public final class ClipboardSyncService extends Service {
             }
             WebClipboardTileController.markRuntimeActive(this, false);
             registerClipboardListener();
+            registerUnlockReceiver();
             airBridgeCompanion = new GboardAirBridgeCompanion(this, (bytes, mime) -> {
                 ClipboardSyncWebPortal portal = webPortal;
                 if (portal != null) {
@@ -255,6 +266,7 @@ public final class ClipboardSyncService extends Service {
                 airBridgeCompanion = null;
             }
             unregisterClipboardListener();
+            unregisterUnlockReceiver();
             clipboardPublishExecutor.shutdownNow();
             stopWebPortal();
             WebClipboardTileController.requestTileRefresh(this);
@@ -441,9 +453,105 @@ public final class ClipboardSyncService extends Service {
         serviceClipboardListener = null;
     }
 
+    private boolean isDeviceLockedOrScreenOff() {
+        try {
+            PowerManager pm = getSystemService(PowerManager.class);
+            if (pm != null && !pm.isInteractive()) {
+                return true;
+            }
+            KeyguardManager km = getSystemService(KeyguardManager.class);
+            if (km != null && km.isKeyguardLocked()) {
+                return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private void registerUnlockReceiver() {
+        if (unlockReceiver != null) {
+            return;
+        }
+        unlockReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (intent == null) return;
+                String act = intent.getAction();
+                if (Intent.ACTION_USER_PRESENT.equals(act) || Intent.ACTION_SCREEN_ON.equals(act)) {
+                    mainHandler.postDelayed(() -> flushPendingUnlockClipboard(), 400L);
+                }
+            }
+        };
+        try {
+            IntentFilter filter = new IntentFilter();
+            filter.addAction(Intent.ACTION_USER_PRESENT);
+            filter.addAction(Intent.ACTION_SCREEN_ON);
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(unlockReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(unlockReceiver, filter);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to register unlock receiver", t);
+            unlockReceiver = null;
+        }
+    }
+
+    private void unregisterUnlockReceiver() {
+        if (unlockReceiver != null) {
+            try {
+                unregisterReceiver(unlockReceiver);
+            } catch (Throwable ignored) {
+            }
+            unlockReceiver = null;
+        }
+    }
+
+    private void flushPendingUnlockClipboard() {
+        if (isDeviceLockedOrScreenOff()) {
+            return;
+        }
+        String text = pendingUnlockText;
+        ClipData imgClip = pendingUnlockImageClip;
+        if (text == null && imgClip == null) {
+            return;
+        }
+        ClipboardManager cm = serviceClipboardManager;
+        if (cm == null) {
+            cm = getSystemService(ClipboardManager.class);
+        }
+        if (cm == null) {
+            return;
+        }
+        pendingUnlockText = null;
+        pendingUnlockImageClip = null;
+        try {
+            if (text != null) {
+                webClipboardEchoSuppressor.markWebApplied(text, SystemClock.elapsedRealtime());
+                cm.setPrimaryClip(ClipData.newPlainText(
+                        ClipboardSyncIngressContract.WEB_CLIPBOARD_LABEL,
+                        text));
+                Log.i(TAG, LOG_PREFIX + " flushed pending web text clipboard on unlock len=" + text.length());
+            } else if (imgClip != null) {
+                lastWebImageAppliedElapsedMs = SystemClock.elapsedRealtime();
+                cm.setPrimaryClip(imgClip);
+                Log.i(TAG, LOG_PREFIX + " flushed pending web image clipboard on unlock");
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to flush pending clipboard on unlock", t);
+        }
+    }
+
     private void applyWebClipboardToPhone(String text) {
         if (!hasClipboardText(text)) {
             return;
+        }
+        if (isDeviceLockedOrScreenOff()) {
+            pendingUnlockText = text;
+            pendingUnlockImageClip = null;
+        } else {
+            pendingUnlockText = null;
+            pendingUnlockImageClip = null;
         }
         ClipboardManager clipboardManager = serviceClipboardManager;
         if (clipboardManager == null) {
@@ -511,7 +619,14 @@ public final class ClipboardSyncService extends Service {
                     resolver,
                     ClipboardSyncIngressContract.WEB_CLIPBOARD_LABEL,
                     uri);
-            new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+            if (isDeviceLockedOrScreenOff()) {
+                pendingUnlockImageClip = clipData;
+                pendingUnlockText = null;
+            } else {
+                pendingUnlockImageClip = null;
+                pendingUnlockText = null;
+            }
+            mainHandler.post(() -> {
                 try {
                     cm.setPrimaryClip(clipData);
                 } catch (Throwable ignored) {
