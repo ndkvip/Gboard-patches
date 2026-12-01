@@ -13,12 +13,16 @@ import android.content.SharedPreferences;
 import android.database.ContentObserver;
 import android.database.Cursor;
 import android.graphics.Color;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.provider.MediaStore;
 import android.util.Log;
 import android.webkit.MimeTypeMap;
@@ -82,6 +86,7 @@ final class GboardAirBridgeCompanion {
 
     private volatile boolean running = false;
     private volatile int portalPort = WebClipboardPreferences.DEFAULT_PORT;
+    private volatile long lastMacActivityMs = 0L;
     private Thread beaconThread;
     private volatile long lastSyncedScreenshotId = -1L;
     private Runnable dismissTransferPillRunnable;
@@ -274,6 +279,37 @@ final class GboardAirBridgeCompanion {
         return null;
     }
 
+    void markMacActivity() {
+        lastMacActivityMs = System.currentTimeMillis();
+    }
+
+    void recordMacHeader(String remoteIp, int macPort) {
+        markMacActivity();
+        rememberMacEndpoint(appContext, remoteIp, macPort);
+    }
+
+    private boolean isWifiConnected() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) appContext.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return false;
+            Network active = cm.getActiveNetwork();
+            if (active == null) return false;
+            NetworkCapabilities caps = cm.getNetworkCapabilities(active);
+            return caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private boolean isScreenInteractive() {
+        try {
+            PowerManager pm = (PowerManager) appContext.getSystemService(Context.POWER_SERVICE);
+            return pm == null || pm.isInteractive();
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
     private void startUdpBeacon() {
         beaconThread = new Thread(() -> {
             DatagramSocket sock = null;
@@ -286,6 +322,14 @@ final class GboardAirBridgeCompanion {
                 String name = Build.MODEL != null ? Build.MODEL : "Android";
 
                 while (running && !Thread.currentThread().isInterrupted()) {
+                    long now = System.currentTimeMillis();
+                    boolean macRecentlyActive = (now - lastMacActivityMs) < 90_000L;
+                    if (!isWifiConnected() || !isScreenInteractive() || macRecentlyActive) {
+                        burst = 0;
+                        Thread.sleep(30_000L);
+                        continue;
+                    }
+
                     int boundPort = portalPort > 0
                             ? portalPort
                             : WebClipboardPreferences.getPort(WebClipboardPreferences.preferences(appContext));
@@ -306,7 +350,7 @@ final class GboardAirBridgeCompanion {
                         } catch (Throwable ignored) {
                         }
                     }
-                    long sleepMs = burst < 3 ? 2000L : 10000L;
+                    long sleepMs = burst < 3 ? 2500L : 20_000L;
                     if (burst < 3) {
                         burst++;
                     }
@@ -365,6 +409,7 @@ final class GboardAirBridgeCompanion {
             }
 
             // Optional rate-limit & pairing code check using Gboard Web Clipboard's pairing settings
+            markMacActivity();
             String remoteIp = conn.getInetAddress() != null ? conn.getInetAddress().getHostAddress() : "unknown";
             String macPortHeader = headers.get("x-airbridge-mac-port");
             if (macPortHeader != null && !macPortHeader.isEmpty()) {

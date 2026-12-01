@@ -35,7 +35,7 @@ public final class ClipboardSyncWebPortal {
     private static final String LOG_PREFIX = "[gboard-clipboard-sync]";
     private static final long DUPLICATE_SUPPRESSION_WINDOW_MS = 5_000L;
     private static final long WEB_ECHO_SUPPRESSION_WINDOW_MS = 2 * 60_000L;
-    private static final long CLIENT_HEARTBEAT_INTERVAL_MS = 1_000L;
+    private static final long CLIENT_HEARTBEAT_INTERVAL_MS = 25_000L;
     private static final int MAX_REQUEST_BODY_BYTES = 1024 * 1024;
     private static final int MAX_IMAGE_REQUEST_BODY_BYTES = 12 * 1024 * 1024;
     private static final AtomicLong NEXT_PORTAL_INSTANCE_SEQUENCE = new AtomicLong(1L);
@@ -111,6 +111,17 @@ public final class ClipboardSyncWebPortal {
         latestPhoneImageBytes = imageBytes;
         latestPhoneImageMime = (mimeType != null && !mimeType.isBlank()) ? mimeType : "image/png";
         latestPhoneImageAtMs = System.currentTimeMillis();
+        broadcastImageEvent(latestPhoneImageAtMs);
+    }
+
+    private void broadcastImageEvent(long updatedAtMs) {
+        List<EventClient> clients = snapshotEventClients();
+        if (clients.isEmpty()) {
+            return;
+        }
+        String frame = buildSseFrame("image", "{\"updatedAtMs\":" + updatedAtMs + "}");
+        List<EventClient> failedClients = writeFrameToClients(clients, frame, "image");
+        removeFailedEventClients(failedClients);
     }
 
     interface WebAssets {
@@ -605,6 +616,17 @@ public final class ClipboardSyncWebPortal {
                 return;
             }
             if ("GET".equals(request.method) && "/events".equals(request.path)) {
+                if (companion != null) {
+                    companion.markMacActivity();
+                    String macPortHdr = request.header("x-airbridge-mac-port");
+                    if (macPortHdr != null && !macPortHdr.isBlank() && socket.getInetAddress() != null) {
+                        try {
+                            companion.recordMacHeader(socket.getInetAddress().getHostAddress(),
+                                    Integer.parseInt(macPortHdr.trim()));
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
                 attachEventClient(socket, request.header("user-agent"), request.query("clientId"));
                 return;
             }
