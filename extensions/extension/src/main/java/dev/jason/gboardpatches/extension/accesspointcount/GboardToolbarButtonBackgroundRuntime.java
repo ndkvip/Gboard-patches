@@ -228,9 +228,11 @@ public final class GboardToolbarButtonBackgroundRuntime {
                 if (v == null || style == null) {
                     continue;
                 }
-                if (!enabled || !v.isAttachedToWindow() || v.getVisibility() != View.VISIBLE) {
+                if (!enabled) {
                     toRestore.add(v);
-                } else if (style.pill && !hasNonEmptyText(v)) {
+                } else if (style.pill && (!v.isAttachedToWindow()
+                        || v.getVisibility() != View.VISIBLE
+                        || !hasNonEmptyText(v))) {
                     toRestore.add(v);
                 } else if (isVoiceOrBannerView(v, rawTagOf(v))) {
                     toRestore.add(v);
