@@ -1,7 +1,7 @@
 {
     "created_at": "2026-12-03T12:22:00",
     "description": "### ✨ Merged Upstream v4.7.0 + AirBridge Companion & Custom Enhancements\n\n* **Upstream v4.5.0–v4.7.0:** Web Clipboard image transfer, Backup & Restore Gboard data (ZIP), Snippets & Scripts panel, Second Toolbar Row + layout controls, Hide Long-Press Accents, custom clipboard columns, 11 settings languages, Frosted Glass blur fixes.\n* **AirBridge Companion (Single-Port & Ultra-Low-Battery):** Integrated AirBridge `/api/*` on Web Clipboard's single port, Android Share Sheet (`Gửi sang Mac`), `Quét QR` drawer tile, OPPO Fluid Cloud Live Updates, unlock clipboard flush, Wi-Fi/screen-aware UDP beacon, and 25s SSE heartbeat.\n* **UI Customizations:** Frosted Glass toolbar button backgrounds & wide Enter (`Go`) key.",
-    "download_url": "https://github.com/ndkvip/Gboard-patches/releases/download/v4.7.4/patches-4.7.4.mpp",
+    "download_url": "https://github.com/ndkvip/Gboard-patches/releases/download/v4.7.5/patches-4.7.5.mpp",
     "signature_download_url": "",
-    "version": "4.7.4"
+    "version": "4.7.5"
 }

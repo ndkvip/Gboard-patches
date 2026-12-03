@@ -536,7 +536,9 @@ public final class GboardToolbarButtonBackgroundRuntime {
 
             synchronized (APPLIED_STYLES) {
                 AppliedStyle prev = APPLIED_STYLES.get(view);
-                if (prev != null && prev.matches(keyColor, w, h, diameter, asPill)) {
+                if (prev != null
+                        && prev.matches(keyColor, w, h, diameter, asPill)
+                        && view.getBackground() instanceof NonPaddingInsetDrawable) {
                     return;
                 }
             }
