@@ -8,8 +8,8 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.BroadcastReceiver;
 import android.content.ClipData;
+import android.content.ClipDescription;
 import android.content.ClipboardManager;
-import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
@@ -18,21 +18,23 @@ import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.net.Uri;
 import android.os.Build;
-import android.os.Environment;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
-import android.provider.MediaStore;
 import android.util.Log;
 import android.widget.Toast;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
-import java.io.OutputStream;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
@@ -55,17 +57,20 @@ public final class ClipboardSyncService extends Service {
     private static final String EXTRA_TEXT = "text";
     private static final String NOTIFICATION_CHANNEL_ID = "web_clipboard";
     private static final int NOTIFICATION_ID = 1002;
+    private static final int MAX_INCOMING_IMAGE_FILES = 20;
+    private static final String INCOMING_IMAGE_DIR_NAME = "clipboard_image";
+    static final String INCOMING_IMAGE_PREFIX = "web-clip-";
     private static final long DUPLICATE_SUPPRESSION_WINDOW_MS = 750L;
     private static final AtomicLong START_COMMAND_SEQUENCE = new AtomicLong(1L);
+    private static final AtomicLong INCOMING_IMAGE_SEQUENCE = new AtomicLong(1L);
+    private static final AtomicLong LAST_HISTORY_CLIP_ID = new AtomicLong(0L);
     private static volatile ClipboardSyncService activeService;
     private static volatile ClipboardSyncWebPortal activePortal;
 
+    private final Object incomingImageFileLock = new Object();
+
     private ClipboardManager serviceClipboardManager;
     private ClipboardManager.OnPrimaryClipChangedListener serviceClipboardListener;
-    private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private BroadcastReceiver unlockReceiver;
-    private volatile String pendingUnlockText;
-    private volatile ClipData pendingUnlockImageClip;
     private boolean foregroundRefused;
     private ClipboardSyncWebPortal webPortal;
     private int currentPortalPort;
@@ -75,10 +80,17 @@ public final class ClipboardSyncService extends Service {
             WebClipboardPreferences.DEFAULT_LOOPBACK_INGRESS_TOKEN;
     private String lastPublishedText = "";
     private long lastPublishedAtElapsedMs;
-    private volatile long lastWebImageAppliedElapsedMs;
+    private String lastPublishedImageHash = "";
+    private long lastPublishedImageAtElapsedMs;
     private final WebClipboardEchoSuppressor webClipboardEchoSuppressor =
             new WebClipboardEchoSuppressor(DUPLICATE_SUPPRESSION_WINDOW_MS);
+    private final WebClipboardEchoSuppressor webImageEchoSuppressor =
+            new WebClipboardEchoSuppressor(DUPLICATE_SUPPRESSION_WINDOW_MS);
     private final ExecutorService clipboardPublishExecutor = Executors.newSingleThreadExecutor();
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private BroadcastReceiver unlockReceiver;
+    private volatile String pendingUnlockText;
+    private volatile ClipData pendingUnlockImageClip;
     private GboardAirBridgeCompanion airBridgeCompanion;
 
     public static void startOrUpdate(Context context) {
@@ -337,20 +349,24 @@ public final class ClipboardSyncService extends Service {
 
     private boolean startWebPortal(int port, boolean pairingRequired, String pairingCode,
             String loopbackIngressToken) {
+        ClipboardSyncWebPortal.ClipboardBridge bridge = new ClipboardSyncWebPortal.ClipboardBridge() {
+            @Override
+            public void applyDesktopClipboard(String text) {
+                applyWebClipboardToPhone(text);
+            }
+
+            @Override
+            public void applyDesktopClipboardImage(byte[] imageBytes, String mimeType,
+                    String fileName) {
+                applyWebClipboardImageToPhone(imageBytes, mimeType, fileName);
+            }
+        };
+        File mediaCacheRoot = new File(getCacheDir(), "web-clipboard-media");
         ClipboardSyncWebPortal portal = new ClipboardSyncWebPortal(
                 port,
-                new ClipboardSyncWebPortal.ClipboardBridge() {
-                    @Override
-                    public void applyDesktopClipboard(String text) {
-                        applyWebClipboardToPhone(text);
-                    }
-
-                    @Override
-                    public void applyDesktopImageClipboard(byte[] imageBytes, String mimeType) {
-                        applyWebImageClipboardToPhone(imageBytes, mimeType);
-                    }
-                },
+                bridge,
                 ClipboardSyncWebPortal.WebAssets.from(this),
+                mediaCacheRoot,
                 new ClipboardSyncWebPortal.SecurityConfig(
                         pairingRequired,
                         pairingCode,
@@ -420,15 +436,28 @@ public final class ClipboardSyncService extends Service {
             return;
         }
         ClipboardManager.OnPrimaryClipChangedListener listener = () -> {
-            if (tryPublishCurrentImageClipboard(clipboardManager)) {
-                return;
-            }
-            CharSequence currentText = currentClipboardText(clipboardManager);
-            if (currentText != null) {
-                Log.i(TAG, LOG_PREFIX + " service clipboard listener fired"
-                        + " len=" + currentText.length()
-                        + ", portal=" + describePortal(webPortal));
-                publishClipboardToPortalIfNotWebEcho(currentText.toString());
+            try {
+                ClipData clipData = currentPrimaryClip(clipboardManager);
+                if (clipData == null || isWebClipboardEcho(clipData)) {
+                    return;
+                }
+                Uri imageUri = extractImageClipUri(clipData);
+                if (imageUri != null) {
+                    String mimeType = resolveImageClipMimeType(clipData, imageUri);
+                    Log.i(TAG, LOG_PREFIX + " service clipboard listener fired image"
+                            + ", portal=" + describePortal(webPortal));
+                    publishClipboardImageUriToPortal(imageUri, mimeType);
+                    return;
+                }
+                CharSequence currentText = currentClipboardText(clipboardManager);
+                if (currentText != null) {
+                    Log.i(TAG, LOG_PREFIX + " service clipboard listener fired"
+                            + " len=" + currentText.length()
+                            + ", portal=" + describePortal(webPortal));
+                    publishClipboardToPortalIfNotWebEcho(currentText.toString());
+                }
+            } catch (Throwable throwable) {
+                Log.w(TAG, LOG_PREFIX + " clipboard listener callback failed", throwable);
             }
         };
         try {
@@ -531,11 +560,8 @@ public final class ClipboardSyncService extends Service {
                 cm.setPrimaryClip(ClipData.newPlainText(
                         ClipboardSyncIngressContract.WEB_CLIPBOARD_LABEL,
                         text));
-                Log.i(TAG, LOG_PREFIX + " flushed pending web text clipboard on unlock len=" + text.length());
             } else if (imgClip != null) {
-                lastWebImageAppliedElapsedMs = SystemClock.elapsedRealtime();
                 cm.setPrimaryClip(imgClip);
-                Log.i(TAG, LOG_PREFIX + " flushed pending web image clipboard on unlock");
             }
         } catch (Throwable t) {
             Log.w(TAG, "Failed to flush pending clipboard on unlock", t);
@@ -573,133 +599,131 @@ public final class ClipboardSyncService extends Service {
         updateNotification("Clipboard applied from Web");
     }
 
-    private void applyWebImageClipboardToPhone(byte[] imageBytes, String mimeType) {
-        if (imageBytes == null || imageBytes.length == 0) {
-            return;
+    private void applyWebClipboardImageToPhone(byte[] imageBytes, String mimeType,
+            String fileName) {
+        if (imageBytes == null || imageBytes.length == 0
+                || imageBytes.length > WebClipboardMediaStore.MAX_IMAGE_BYTES) {
+            throw new IllegalArgumentException("Invalid clipboard image payload");
+        }
+        String resolvedMime = WebClipboardMediaStore.detectMimeType(imageBytes, mimeType);
+        if (resolvedMime == null) {
+            throw new IllegalArgumentException("Unsupported clipboard image type");
         }
         ClipboardManager clipboardManager = serviceClipboardManager;
         if (clipboardManager == null) {
             clipboardManager = getSystemService(ClipboardManager.class);
         }
         if (clipboardManager == null) {
+            throw new IllegalStateException("ClipboardManager unavailable");
+        }
+        String sha256 = WebClipboardMediaStore.sha256Hex(imageBytes);
+        long clipTimestampMs = nextMonotonicClipTimestampMs(System.currentTimeMillis());
+        File targetFile = writeIncomingImageFile(imageBytes, resolvedMime, clipTimestampMs);
+        Uri contentUri = buildIncomingImageFileProviderUri(targetFile);
+        ClipDescription description = new ClipDescription(
+                ClipboardSyncIngressContract.WEB_CLIPBOARD_LABEL,
+                new String[] { resolvedMime });
+        ClipData clipData = new ClipData(description, new ClipData.Item(contentUri));
+        if (isDeviceLockedOrScreenOff()) {
+            pendingUnlockImageClip = clipData;
+            pendingUnlockText = null;
+        } else {
+            pendingUnlockImageClip = null;
+            pendingUnlockText = null;
+        }
+        try {
+            webImageEchoSuppressor.markWebApplied(sha256, SystemClock.elapsedRealtime());
+            clipboardManager.setPrimaryClip(clipData);
+        } catch (Throwable throwable) {
+            Log.w(TAG, "Failed to apply web clipboard image to phone", throwable);
+            throw new IllegalStateException("Failed to apply web clipboard image", throwable);
+        }
+        insertImageIntoClipboardHistoryBestEffort(contentUri, clipTimestampMs);
+        updateNotification("Image applied from Web");
+    }
+
+    static long nextMonotonicClipTimestampMs(long nowMs) {
+        long safeNow = Math.max(1L, nowMs);
+        return LAST_HISTORY_CLIP_ID.updateAndGet(previous -> Math.max(safeNow, previous + 1L));
+    }
+
+    private File writeIncomingImageFile(byte[] imageBytes, String mimeType, long timestampMs) {
+        synchronized (incomingImageFileLock) {
+            File dir = new File(getFilesDir(), INCOMING_IMAGE_DIR_NAME);
+            if (!dir.exists() && !dir.mkdirs() && !dir.isDirectory()) {
+                throw new IllegalStateException("Unable to create incoming image directory");
+            }
+            String ext = WebClipboardMediaStore.extensionForMimeType(mimeType);
+            String stem = INCOMING_IMAGE_PREFIX + timestampMs + "-"
+                    + INCOMING_IMAGE_SEQUENCE.getAndIncrement();
+            File targetFile = new File(dir, stem + ext);
+            try (FileOutputStream output = new FileOutputStream(targetFile)) {
+                output.write(imageBytes);
+                output.flush();
+            } catch (Throwable throwable) {
+                throw new IllegalStateException("Failed to write incoming image file", throwable);
+            }
+            pruneIncomingImageFilesLocked(dir, targetFile);
+            return targetFile;
+        }
+    }
+
+    private Uri buildIncomingImageFileProviderUri(File targetFile) {
+        return new Uri.Builder()
+                .scheme("content")
+                .authority(getPackageName() + ".fileprovider")
+                .appendPath(INCOMING_IMAGE_DIR_NAME)
+                .appendPath(targetFile.getName())
+                .build();
+    }
+
+    private void insertImageIntoClipboardHistoryBestEffort(Uri contentUri, long timestampMs) {
+        if (contentUri == null) {
             return;
         }
-        String safeMime = (mimeType != null && mimeType.startsWith("image/")) ? mimeType : "image/png";
-        String ext = safeMime.contains("jpeg") || safeMime.contains("jpg") ? "jpg" : "png";
-        String fileName = "GboardSync_" + System.currentTimeMillis() + "." + ext;
         try {
+            Uri clipsUri = new Uri.Builder()
+                    .scheme("content")
+                    .authority(getPackageName() + ".clipboard_content")
+                    .appendPath("clips")
+                    .build();
             ContentValues values = new ContentValues();
-            values.put(MediaStore.Images.Media.DISPLAY_NAME, fileName);
-            values.put(MediaStore.Images.Media.MIME_TYPE, safeMime);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                values.put(MediaStore.Images.Media.RELATIVE_PATH,
-                        Environment.DIRECTORY_PICTURES + "/GboardSync");
-                values.put(MediaStore.Images.Media.IS_PENDING, 1);
-            }
-            ContentResolver resolver = getContentResolver();
-            Uri uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
-            if (uri == null) {
-                return;
-            }
-            try (OutputStream out = resolver.openOutputStream(uri)) {
-                if (out == null) {
-                    return;
-                }
-                out.write(imageBytes);
-                out.flush();
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                ContentValues done = new ContentValues();
-                done.put(MediaStore.Images.Media.IS_PENDING, 0);
-                resolver.update(uri, done, null, null);
-            }
-            lastWebImageAppliedElapsedMs = SystemClock.elapsedRealtime();
-            final ClipboardManager cm = clipboardManager;
-            final ClipData clipData = ClipData.newUri(
-                    resolver,
-                    ClipboardSyncIngressContract.WEB_CLIPBOARD_LABEL,
-                    uri);
-            if (isDeviceLockedOrScreenOff()) {
-                pendingUnlockImageClip = clipData;
-                pendingUnlockText = null;
-            } else {
-                pendingUnlockImageClip = null;
-                pendingUnlockText = null;
-            }
-            mainHandler.post(() -> {
-                try {
-                    cm.setPrimaryClip(clipData);
-                } catch (Throwable ignored) {
-                }
-            });
-            updateNotification("Image clipboard applied from Web");
+            values.put("_id", timestampMs);
+            values.put("text", "");
+            values.put("html_text", "");
+            values.put("timestamp", timestampMs);
+            values.put("item_type", 0);
+            values.put("entity_type", 0);
+            values.put("uri", contentUri.toString());
+            values.put("sensitive", false);
+            getContentResolver().insert(clipsUri, values);
         } catch (Throwable throwable) {
-            Log.w(TAG, "Failed to apply web image clipboard to phone", throwable);
+            Log.w(TAG, LOG_PREFIX + " clipboard history image insert skipped", throwable);
         }
     }
 
-    private boolean tryPublishCurrentImageClipboard(ClipboardManager clipboardManager) {
-        if (SystemClock.elapsedRealtime() - lastWebImageAppliedElapsedMs <= 1_500L) {
-            return false;
+    private void pruneIncomingImageFilesLocked(File dir, File keepFile) {
+        File[] files = dir.listFiles((currentDir, name) ->
+                name != null && name.startsWith(INCOMING_IMAGE_PREFIX));
+        if (files == null || files.length <= MAX_INCOMING_IMAGE_FILES) {
+            return;
         }
-        ClipboardSyncWebPortal portal = webPortal;
-        if (portal == null || clipboardManager == null) {
-            return false;
-        }
-        try {
-            if (!clipboardManager.hasPrimaryClip()) {
-                return false;
+        Arrays.sort(files, Comparator.comparingLong(File::lastModified)
+                .thenComparing(File::getName)
+                .reversed());
+        String keepName = keepFile == null ? "" : keepFile.getName();
+        int kept = 0;
+        for (File file : files) {
+            if (keepName.equals(file.getName()) || kept < MAX_INCOMING_IMAGE_FILES) {
+                kept++;
+                continue;
             }
-            ClipData clipData = clipboardManager.getPrimaryClip();
-            if (clipData == null || clipData.getItemCount() <= 0) {
-                return false;
+            try {
+                //noinspection ResultOfMethodCallIgnored
+                file.delete();
+            } catch (Throwable ignored) {
+                // Best effort cleanup.
             }
-            if (clipData.getDescription() != null
-                    && ClipboardSyncIngressContract.WEB_CLIPBOARD_LABEL.contentEquals(
-                            clipData.getDescription().getLabel() == null
-                                    ? ""
-                                    : clipData.getDescription().getLabel())) {
-                return true;
-            }
-            Uri uri = clipData.getItemAt(0).getUri();
-            if (uri == null) {
-                return false;
-            }
-            String mime = getContentResolver().getType(uri);
-            if (mime == null || !mime.startsWith("image/")) {
-                return false;
-            }
-            byte[] bytes = readUriBytesLimited(uri, 10 * 1024 * 1024);
-            if (bytes == null || bytes.length == 0) {
-                return false;
-            }
-            String finalMime = mime;
-            clipboardPublishExecutor.execute(() -> portal.publishPhoneImage(bytes, finalMime));
-            return true;
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
-
-    private byte[] readUriBytesLimited(Uri uri, int maxBytes) {
-        try (InputStream in = getContentResolver().openInputStream(uri)) {
-            if (in == null) {
-                return null;
-            }
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buf = new byte[16 * 1024];
-            int total = 0;
-            int n;
-            while ((n = in.read(buf)) > 0) {
-                total += n;
-                if (total > maxBytes) {
-                    return null;
-                }
-                out.write(buf, 0, n);
-            }
-            return out.toByteArray();
-        } catch (Throwable ignored) {
-            return null;
         }
     }
 
@@ -725,6 +749,13 @@ public final class ClipboardSyncService extends Service {
         if (clipboardManager == null) {
             return;
         }
+        ClipData primaryClip = currentPrimaryClip(clipboardManager);
+        Uri imageUri = extractImageClipUri(primaryClip);
+        if (imageUri != null) {
+            String mimeType = resolveImageClipMimeType(primaryClip, imageUri);
+            publishClipboardImageUriToPortal(imageUri, mimeType);
+            return;
+        }
         CharSequence currentText = currentClipboardText(clipboardManager);
         if (currentText == null || currentText.length() == 0) {
             return;
@@ -733,6 +764,141 @@ public final class ClipboardSyncService extends Service {
         lastPublishedText = text;
         lastPublishedAtElapsedMs = SystemClock.elapsedRealtime();
         portal.publishPhoneClipboard(text);
+    }
+
+    private void publishClipboardImageUriToPortal(Uri imageUri, String declaredMimeType) {
+        if (imageUri == null) {
+            return;
+        }
+        try {
+            clipboardPublishExecutor.execute(
+                    () -> publishClipboardImageUriInternal(imageUri, declaredMimeType));
+        } catch (RejectedExecutionException ignored) {
+            Log.i(TAG, LOG_PREFIX + " portal image publish ignored during teardown");
+        }
+    }
+
+    private void publishClipboardImageUriInternal(Uri imageUri, String declaredMimeType) {
+        try {
+            ClipboardSyncWebPortal portal = webPortal;
+            if (portal == null || imageUri == null) {
+                return;
+            }
+            byte[] bytes = readUriBytesBounded(imageUri, WebClipboardMediaStore.MAX_IMAGE_BYTES);
+            if (bytes == null || bytes.length == 0) {
+                return;
+            }
+            String resolvedMime = WebClipboardMediaStore.detectMimeType(bytes, declaredMimeType);
+            if (resolvedMime == null) {
+                return;
+            }
+            String sha256 = WebClipboardMediaStore.sha256Hex(bytes);
+            long now = SystemClock.elapsedRealtime();
+            if (webImageEchoSuppressor.shouldSuppressClipboardEvent(sha256, now)) {
+                Log.i(TAG, LOG_PREFIX + " service clipboard listener suppressed web image echo"
+                        + " bytes=" + bytes.length);
+                return;
+            }
+            if (sha256.equals(lastPublishedImageHash)
+                    && now - lastPublishedImageAtElapsedMs <= DUPLICATE_SUPPRESSION_WINDOW_MS) {
+                return;
+            }
+            lastPublishedImageHash = sha256;
+            lastPublishedImageAtElapsedMs = now;
+            String fileName = imageUri.getLastPathSegment();
+            if (portal.publishPhoneClipboardImage(bytes, resolvedMime, fileName)) {
+                updateNotification("Image available");
+            }
+        } catch (Throwable throwable) {
+            Log.w(TAG, LOG_PREFIX + " failed to publish phone clipboard image", throwable);
+        }
+    }
+
+    private ClipData currentPrimaryClip(ClipboardManager clipboardManager) {
+        try {
+            if (clipboardManager == null || !clipboardManager.hasPrimaryClip()) {
+                return null;
+            }
+            return clipboardManager.getPrimaryClip();
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static boolean isWebClipboardEcho(ClipData clipData) {
+        try {
+            ClipDescription description = clipData == null ? null : clipData.getDescription();
+            CharSequence label = description == null ? null : description.getLabel();
+            return ClipboardSyncIngressContract.WEB_CLIPBOARD_LABEL.contentEquals(
+                    label == null ? "" : label);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private Uri extractImageClipUri(ClipData clipData) {
+        try {
+            if (clipData == null || clipData.getItemCount() <= 0) {
+                return null;
+            }
+            ClipData.Item item = clipData.getItemAt(0);
+            Uri uri = item == null ? null : item.getUri();
+            if (uri == null || !"content".equalsIgnoreCase(uri.getScheme())) {
+                return null;
+            }
+            String mimeType = resolveImageClipMimeType(clipData, uri);
+            return mimeType != null && mimeType.toLowerCase(Locale.US).startsWith("image/")
+                    ? uri
+                    : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private String resolveImageClipMimeType(ClipData clipData, Uri uri) {
+        try {
+            ClipDescription description = clipData == null ? null : clipData.getDescription();
+            if (description != null) {
+                int count = description.getMimeTypeCount();
+                for (int index = 0; index < count; index++) {
+                    String mime = description.getMimeType(index);
+                    if (mime != null && mime.toLowerCase(Locale.US).startsWith("image/")) {
+                        return mime;
+                    }
+                }
+            }
+            if (uri != null) {
+                String resolved = getContentResolver().getType(uri);
+                if (resolved != null && resolved.toLowerCase(Locale.US).startsWith("image/")) {
+                    return resolved;
+                }
+            }
+        } catch (Throwable ignored) {
+            // Best effort.
+        }
+        return null;
+    }
+
+    private byte[] readUriBytesBounded(Uri uri, int maxBytes) {
+        try (InputStream input = getContentResolver().openInputStream(uri)) {
+            if (input == null) {
+                return null;
+            }
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            byte[] buffer = new byte[16_384];
+            int total = 0;
+            int read;
+            while ((read = input.read(buffer)) >= 0) {
+                total += read;
+                if (total > maxBytes) {
+                    return null;
+                }
+                output.write(buffer, 0, read);
+            }
+            return output.toByteArray();
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     private void publishClipboardToPortal(String text) {

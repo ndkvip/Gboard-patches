@@ -17,7 +17,9 @@ public final class ClipboardSyncLoopbackIngressClient {
     private static final String INGRESS_PATH = "/phone-clipboard";
     private static final String IMAGE_INGRESS_PATH = "/phone-clipboard-image";
     private static final String LOOPBACK_INGRESS_TOKEN_HEADER = "X-Loopback-Ingress-Token";
+    private static final String FILE_NAME_HEADER = "X-File-Name";
     private static final int DEFAULT_TIMEOUT_MS = 750;
+    private static final int DEFAULT_IMAGE_TIMEOUT_MS = 4_000;
     private static final int LOOPBACK_CHALLENGE_BYTES = 16;
     private static final SecureRandom LOOPBACK_CHALLENGE_RANDOM = new SecureRandom();
 
@@ -28,9 +30,20 @@ public final class ClipboardSyncLoopbackIngressClient {
         return submitPhoneClipboard(text, port, loopbackIngressToken, DEFAULT_TIMEOUT_MS);
     }
 
-    public static boolean submitPhoneClipboardImage(byte[] imageBytes, String mimeType, int port,
-            String loopbackIngressToken) {
-        if (imageBytes == null || imageBytes.length == 0) {
+    public static boolean submitPhoneClipboardImage(byte[] imageBytes, String mimeType,
+            String fileName, int port, String loopbackIngressToken) {
+        return submitPhoneClipboardImage(imageBytes, mimeType, fileName, port,
+                loopbackIngressToken, DEFAULT_IMAGE_TIMEOUT_MS);
+    }
+
+    static boolean submitPhoneClipboardImage(byte[] imageBytes, String mimeType,
+            String fileName, int port, String loopbackIngressToken, int timeoutMs) {
+        if (imageBytes == null || imageBytes.length == 0
+                || imageBytes.length > WebClipboardMediaStore.MAX_IMAGE_BYTES) {
+            return false;
+        }
+        String resolvedMime = WebClipboardMediaStore.detectMimeType(imageBytes, mimeType);
+        if (resolvedMime == null) {
             return false;
         }
         String safeToken = loopbackIngressToken == null ? "" : loopbackIngressToken;
@@ -38,20 +51,22 @@ public final class ClipboardSyncLoopbackIngressClient {
             return false;
         }
         int safePort = WebClipboardPreferences.sanitizePort(port);
-        String safeMime = (mimeType != null && mimeType.startsWith("image/")) ? mimeType : "image/png";
+        int safeTimeoutMs = Math.max(250, timeoutMs);
+        String safeFileName = WebClipboardMediaStore.sanitizeFileName(fileName, resolvedMime, "image");
         try {
-            if (!isExpectedPortal(safePort, safeToken, DEFAULT_TIMEOUT_MS)) {
+            if (!isExpectedPortal(safePort, safeToken, Math.min(safeTimeoutMs, DEFAULT_TIMEOUT_MS))) {
                 return false;
             }
             try (Socket socket = new Socket()) {
-                socket.connect(new InetSocketAddress(LOOPBACK_HOST, safePort), 2_000);
-                socket.setSoTimeout(4_000);
+                socket.connect(new InetSocketAddress(LOOPBACK_HOST, safePort), safeTimeoutMs);
+                socket.setSoTimeout(safeTimeoutMs);
                 BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(
                         socket.getOutputStream(), StandardCharsets.UTF_8));
                 writer.write("POST " + IMAGE_INGRESS_PATH + " HTTP/1.1\r\n");
                 writer.write("Host: " + LOOPBACK_HOST + ":" + safePort + "\r\n");
-                writer.write("Content-Type: " + safeMime + "\r\n");
+                writer.write("Content-Type: " + resolvedMime + "\r\n");
                 writer.write(LOOPBACK_INGRESS_TOKEN_HEADER + ": " + safeToken + "\r\n");
+                writer.write(FILE_NAME_HEADER + ": " + safeFileName + "\r\n");
                 writer.write("Content-Length: " + imageBytes.length + "\r\n");
                 writer.write("Connection: close\r\n");
                 writer.write("\r\n");

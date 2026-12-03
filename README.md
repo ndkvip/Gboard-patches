@@ -81,16 +81,33 @@ Import custom ZIP themes and beautiful themes from the official Rboard repositor
 </details>
 
 <details>
-  <summary><code>Toolbar Editing Buttons</code></summary>
+  <summary><code>Hide Long-Press Accents</code></summary>
 
-  Add Select All, Copy, Cut and Paste to the menu. Drag them to the top toolbar and
-  use them with different keyboard languages in supported editors.
+  Hide accented Latin letter variants in letter long-press popups while keeping long-press symbols, editing shortcuts, and non-Latin keyboards intact. Supports an optional custom keep list and common language presets.
 </details>
 
 <details>
-  <summary><code>Swipeable Custom Top Row</code></summary>
+  <summary><code>Toolbar Editing Buttons</code></summary>
 
-  Lets you swipe the keyboard top row horizontally to open customizable text and JavaScript slots.
+  Add editing and cursor buttons such as Select All, Copy, Cut, Paste, Forward Delete,
+  Home/End, Tab, and arrows to the menu. Drag them to the top toolbar and use them with
+  different keyboard languages in supported editors. Button labels follow the Patches
+  settings language.
+</details>
+
+<details>
+  <summary><code>Snippets & Scripts</code></summary>
+
+  Insert saved text snippets or run JavaScript scripts from a floating panel opened by a
+  toolbar button. Actions can be organized into groups and reordered.
+</details>
+
+<details>
+  <summary><code>Second Toolbar Row</code></summary>
+
+  Keep a persistent second row of Gboard toolbar buttons visible even while typing. Choose
+  which toolbar buttons appear, reorder them, place the row above or below the primary
+  toolbar, and show or hide it instantly with a toggle button on the primary toolbar.
 </details>
 
 <details>
@@ -150,7 +167,11 @@ Customize the bottom tab order in Gboard's Emojis, stickers & GIFs panel with dr
 <details>
   <summary><code>Backup &amp; Restore</code></summary>
 
-  Exports all Gboard Patches settings to a portable JSON backup and restores only the modules you select, with per-module and per-key results. It also exports, compares, and restores Gboard's raw PB/XML flag-store files.
+  Exports all Gboard Patches settings to a portable JSON backup and restores only the modules you select. Before restoring, an overview lists every module that changes, and each module page shows its added, changed, and removed keys with a key filter; the result page reports each module and key.
+
+  Also backs up Gboard's own personal data to a ZIP file through Gboard's built-in backup providers: learned words (including Chinese and Japanese), personal dictionary, blocked suggestions, emoji, sticker and GIF history, saved expression images, custom themes, pinned clipboard items, and Gboard settings. Import shows what the file contains, asks for confirmation, and reports each item. The clipboard includes pinned items only, and restored settings may make Gboard ask for contacts access again.
+
+  It also exports, compares, and restores Gboard's raw PB/XML flag-store files.
 </details>
 
 

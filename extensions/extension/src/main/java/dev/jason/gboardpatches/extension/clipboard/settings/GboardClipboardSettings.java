@@ -11,6 +11,8 @@ public final class GboardClipboardSettings {
     public static final int MAX_COUNT_TEN = 10;
     public static final int MAX_COUNT_ONE_HUNDRED = 100;
     public static final int INFINITE_MAX_COUNT = -1;
+    public static final int CLIPBOARD_COLUMN_COUNT_MIN = 1;
+    public static final int CLIPBOARD_COLUMN_COUNT_MAX = 10;
     public static final int CLIPBOARD_COLUMN_COUNT_ONE = 1;
     public static final int CLIPBOARD_COLUMN_COUNT_TWO = 2;
     public static final int CLIPBOARD_COLUMN_COUNT_THREE = 3;
@@ -22,6 +24,9 @@ public final class GboardClipboardSettings {
 
     public static final String PREF_FILE = GboardClipboardRuntime.SETTINGS_PREF_FILE;
     public static final String LEGACY_PREF_FILE = GboardClipboardRuntime.LEGACY_SETTINGS_PREF_FILE;
+
+    static final String PREF_KEY_SELECT_ALL = "pref_clipboard_select_unpinned_enabled";
+    static final String PREF_KEY_EXCLUDE_PINNED = "pref_clipboard_exclude_pinned";
 
     public static final String PREF_KEY_CLIPBOARD_ENABLED = "pref_clipboard_enabled";
     public static final String PREF_KEY_CLIPBOARD_SHOW_COUNTDOWN =
@@ -136,6 +141,14 @@ public final class GboardClipboardSettings {
         SharedPreferences preferences = preferences(context);
         ensureDefaults(preferences);
         return readClipboardEnabled(preferences);
+    }
+
+    static boolean readSelectAll(SharedPreferences preferences) {
+        return readBooleanPreference(preferences, PREF_KEY_SELECT_ALL, false);
+    }
+
+    static boolean readExcludePinned(SharedPreferences preferences) {
+        return readBooleanPreference(preferences, PREF_KEY_EXCLUDE_PINNED, false);
     }
 
     public static boolean readClipboardEnabled(SharedPreferences preferences) {
@@ -661,9 +674,7 @@ public final class GboardClipboardSettings {
     }
 
     private static int sanitizeClipboardColumnCount(int value) {
-        if (value == CLIPBOARD_COLUMN_COUNT_ONE
-                || value == CLIPBOARD_COLUMN_COUNT_TWO
-                || value == CLIPBOARD_COLUMN_COUNT_THREE) {
+        if (value >= CLIPBOARD_COLUMN_COUNT_MIN && value <= CLIPBOARD_COLUMN_COUNT_MAX) {
             return value;
         }
         return DEFAULT_CLIPBOARD_COLUMN_COUNT;
