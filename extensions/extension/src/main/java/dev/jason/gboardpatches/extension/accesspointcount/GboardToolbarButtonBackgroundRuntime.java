@@ -2,9 +2,11 @@ package dev.jason.gboardpatches.extension.accesspointcount;
 
 import android.app.Dialog;
 import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.PorterDuff;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -40,7 +42,6 @@ public final class GboardToolbarButtonBackgroundRuntime {
     private static final Map<View, AppliedStyle> APPLIED_STYLES = new WeakHashMap<>();
     private static final Map<View, Float> ORIGINAL_DIVIDER_ALPHAS = new WeakHashMap<>();
     private static final Map<LinearLayout, Integer> ORIGINAL_SHOW_DIVIDERS = new WeakHashMap<>();
-    private static final Map<View, Float> BASELINE_ENTER_ROW_WEIGHTS = new WeakHashMap<>();
     private static volatile Integer lastKeyColor = null;
     private static volatile int lastRefDiameter = 0;
 
@@ -173,7 +174,7 @@ public final class GboardToolbarButtonBackgroundRuntime {
 
     private static void applyToDecor(View root) {
         try {
-            applyWideEnterKey(root);
+            applyFunctionKeyWhiteContent(root);
         } catch (Throwable ignored) {
         }
         SharedPreferences prefs = null;
@@ -255,208 +256,108 @@ public final class GboardToolbarButtonBackgroundRuntime {
                 || idName.contains("promo") || idName.contains("status_bar");
     }
 
-    private static void applyWideEnterKey(View root) {
-        View enterView = findVisibleViewByEntryName(root, "key_pos_ime_action");
-        if (enterView == null) {
-            return;
-        }
-        if (!(enterView.getParent() instanceof LinearLayout footerRow)) {
-            return;
-        }
-        if (!(enterView.getLayoutParams() instanceof LinearLayout.LayoutParams enterLp)
-                || enterLp.weight <= 0f) {
-            return;
-        }
-        if (enterView.isPressed() || footerRow.isPressed()) {
-            return;
-        }
-        View spaceView = findVisibleViewByEntryName(footerRow, "key_pos_space");
-        if (spaceView == null || spaceView.isPressed()) {
-            return;
-        }
-        java.util.ArrayList<View> rowKeys = new java.util.ArrayList<>();
-        collectVisibleSoftKeys(footerRow, rowKeys);
-        for (int i = 0; i < rowKeys.size(); i++) {
-            if (rowKeys.get(i).isPressed()) {
-                return;
-            }
-        }
-        int enterIdx = rowKeys.indexOf(enterView);
-        if (enterIdx <= 1) {
-            return;
-        }
-        View periodView = rowKeys.get(enterIdx - 1);
-        if (periodView == null || periodView == spaceView) {
-            return;
-        }
-
-        float deltaInFooter = computeEffectiveWeightInAncestor(periodView, footerRow);
-        if (deltaInFooter <= 0.05f) {
-            return;
-        }
-
-        // Build path from footerRow down to spaceView: [spaceBranch, ..., spaceView]
-        java.util.ArrayList<View> spacePath = new java.util.ArrayList<>();
-        View cur = spaceView;
-        while (cur != null && cur != footerRow) {
-            spacePath.add(0, cur);
-            if (!(cur.getParent() instanceof View parentView)) {
-                return;
-            }
-            cur = parentView;
-        }
-        if (cur != footerRow || spacePath.isEmpty()) {
-            return;
-        }
-
-        View spaceBranch = spacePath.get(0);
-        if (spaceBranch == enterView) {
-            return;
-        }
-        float enterBase = baselineWeightOf(enterView);
-        float branchBase = baselineWeightOf(spaceBranch);
-        if (enterBase <= 0f || branchBase <= deltaInFooter * 1.4f) {
-            return;
-        }
-
-        // Verify spaceView itself won't become too narrow after shrinking
-        float[] targetWeights = new float[spacePath.size()];
-        float d = deltaInFooter;
-        for (int i = 0; i < spacePath.size(); i++) {
-            View node = spacePath.get(i);
-            float base = baselineWeightOf(node);
-            if (base <= d + 0.25f) {
-                return;
-            }
-            targetWeights[i] = base - d;
-            if (i + 1 < spacePath.size()) {
-                if (!(node instanceof LinearLayout ll)) {
-                    return;
-                }
-                float sumChildren = sumVisibleBaselineWeights(ll);
-                if (sumChildren <= 0f) {
-                    return;
-                }
-                d = sumChildren * (d / base);
-            }
-        }
-
-        boolean changed = false;
-        float enterTarget = enterBase + deltaInFooter;
-        if (Math.abs(enterLp.weight - enterTarget) > 0.005f) {
-            enterLp.weight = enterTarget;
-            enterView.setLayoutParams(enterLp);
-            changed = true;
-        }
-        for (int i = 0; i < spacePath.size(); i++) {
-            View node = spacePath.get(i);
-            if (node.getLayoutParams() instanceof LinearLayout.LayoutParams lp) {
-                if (Math.abs(lp.weight - targetWeights[i]) > 0.005f) {
-                    lp.weight = targetWeights[i];
-                    node.setLayoutParams(lp);
-                    changed = true;
-                }
-            }
-        }
-        if (changed) {
-            footerRow.requestLayout();
-        }
-    }
-
-    private static View findVisibleViewByEntryName(View root, String targetName) {
-        if (root == null || root.getVisibility() != View.VISIBLE) {
-            return null;
-        }
-        int id = root.getId();
-        if (id != View.NO_ID) {
-            try {
-                if (targetName.equals(root.getResources().getResourceEntryName(id))) {
-                    return root;
-                }
-            } catch (Throwable ignored) {
-            }
-        }
-        if (root instanceof ViewGroup vg) {
-            int count = vg.getChildCount();
-            for (int i = 0; i < count; i++) {
-                View found = findVisibleViewByEntryName(vg.getChildAt(i), targetName);
-                if (found != null) {
-                    return found;
-                }
-            }
-        }
-        return null;
-    }
-
-    private static void collectVisibleSoftKeys(View view, java.util.List<View> out) {
+    private static void applyFunctionKeyWhiteContent(View view) {
         if (view == null || view.getVisibility() != View.VISIBLE) {
             return;
         }
         String simple = view.getClass().getSimpleName();
         if ("SoftKeyView".equals(simple)) {
-            out.add(view);
+            if (isWhiteContentTargetKey(view)) {
+                tintKeyContentWhite(view);
+            }
             return;
         }
         if (view instanceof ViewGroup vg) {
             int count = vg.getChildCount();
             for (int i = 0; i < count; i++) {
-                collectVisibleSoftKeys(vg.getChildAt(i), out);
+                applyFunctionKeyWhiteContent(vg.getChildAt(i));
             }
         }
     }
 
-    private static float baselineWeightOf(View view) {
-        if (view == null || !(view.getLayoutParams() instanceof LinearLayout.LayoutParams lp)) {
-            return 0f;
+    private static boolean isWhiteContentTargetKey(View softKeyView) {
+        String idName = resourceEntryNameOf(softKeyView);
+        if ("key_pos_ime_action".equals(idName) || "key_pos_space".equals(idName)) {
+            return false;
         }
-        Float cached = BASELINE_ENTER_ROW_WEIGHTS.get(view);
-        if (cached != null) {
-            return cached;
+        if ("key_pos_del".equals(idName)
+                || "key_pos_shift".equals(idName)
+                || "key_pos_switch_to_symbol".equals(idName)
+                || "key_pos_bottom_symbol_1".equals(idName)
+                || "key_pos_bottom_symbol_2".equals(idName)
+                || "key_pos_comma".equals(idName)
+                || "key_pos_period".equals(idName)) {
+            return true;
         }
-        float w = lp.weight;
-        if (w > 0f) {
-            BASELINE_ENTER_ROW_WEIGHTS.put(view, w);
-        }
-        return w;
+        return hasDarkKeytopTag(softKeyView) || hasTargetPunctuationOrSymbolLabel(softKeyView);
     }
 
-    private static float sumVisibleBaselineWeights(LinearLayout ll) {
-        float sum = 0f;
-        int count = ll.getChildCount();
-        for (int i = 0; i < count; i++) {
-            View child = ll.getChildAt(i);
-            if (child != null && child.getVisibility() == View.VISIBLE) {
-                float w = baselineWeightOf(child);
-                if (w > 0f) {
-                    sum += w;
+    private static boolean hasDarkKeytopTag(View view) {
+        if (view == null) {
+            return false;
+        }
+        String tag = rawTagOf(view);
+        if (tag.contains(".keytop.dark") || tag.contains("keytop-dark")
+                || tag.contains(".keytop.function")) {
+            return true;
+        }
+        if (view instanceof ViewGroup vg) {
+            int count = vg.getChildCount();
+            for (int i = 0; i < count; i++) {
+                if (hasDarkKeytopTag(vg.getChildAt(i))) {
+                    return true;
                 }
             }
         }
-        return sum;
+        return false;
     }
 
-    private static float computeEffectiveWeightInAncestor(View target, LinearLayout ancestor) {
-        float frac = 1f;
-        View cur = target;
-        while (cur != null && cur != ancestor) {
-            if (!(cur.getParent() instanceof LinearLayout parent)) {
-                return 0f;
+    private static boolean hasTargetPunctuationOrSymbolLabel(View view) {
+        if (view instanceof TextView tv && view.getVisibility() == View.VISIBLE) {
+            CharSequence cs = tv.getText();
+            if (cs != null) {
+                String s = cs.toString().trim();
+                if (".".equals(s) || ",".equals(s) || "?123".equals(s)
+                        || "\\?123".equals(s) || "ABC".equals(s) || "=\\<".equals(s)) {
+                    return true;
+                }
             }
-            float w = baselineWeightOf(cur);
-            if (w <= 0f) {
-                return 0f;
-            }
-            if (parent == ancestor) {
-                return w * frac;
-            }
-            float sum = sumVisibleBaselineWeights(parent);
-            if (sum <= 0f) {
-                return 0f;
-            }
-            frac *= (w / sum);
-            cur = parent;
         }
-        return 0f;
+        if (view instanceof ViewGroup vg) {
+            int count = vg.getChildCount();
+            for (int i = 0; i < count; i++) {
+                if (hasTargetPunctuationOrSymbolLabel(vg.getChildAt(i))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static void tintKeyContentWhite(View view) {
+        if (view == null) {
+            return;
+        }
+        if (view instanceof TextView tv) {
+            if (tv.getCurrentTextColor() != Color.WHITE) {
+                tv.setTextColor(Color.WHITE);
+            }
+            return;
+        }
+        if (view instanceof ImageView iv) {
+            String tag = rawTagOf(iv);
+            if (!tag.contains("keytop") && !tag.contains("background")) {
+                iv.setImageTintList(ColorStateList.valueOf(Color.WHITE));
+                iv.setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
+            }
+            return;
+        }
+        if (view instanceof ViewGroup vg) {
+            int count = vg.getChildCount();
+            for (int i = 0; i < count; i++) {
+                tintKeyContentWhite(vg.getChildAt(i));
+            }
+        }
     }
 
     private static Integer findNativeMicCircleColor(View view) {
