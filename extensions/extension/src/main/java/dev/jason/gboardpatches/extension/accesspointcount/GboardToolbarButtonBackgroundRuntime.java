@@ -210,6 +210,49 @@ public final class GboardToolbarButtonBackgroundRuntime {
         }
         traverseHeader(root, false, shouldApply,
                 keyColor != null ? keyColor.intValue() : Color.TRANSPARENT, refDiameter);
+        restoreStalePaintedViews(shouldApply);
+    }
+
+    /**
+     * Restores any previously painted pill/button whose text became empty (e.g. Voice Typing
+     * status strip after stopping dictation) or that is no longer visible/valid, preventing
+     * leftover white bars under the toolbar.
+     */
+    private static void restoreStalePaintedViews(boolean enabled) {
+        java.util.ArrayList<View> toRestore = new java.util.ArrayList<>();
+        synchronized (APPLIED_STYLES) {
+            for (Map.Entry<View, AppliedStyle> entry : APPLIED_STYLES.entrySet()) {
+                View v = entry.getKey();
+                AppliedStyle style = entry.getValue();
+                if (v == null || style == null) {
+                    continue;
+                }
+                if (!enabled || !v.isAttachedToWindow() || v.getVisibility() != View.VISIBLE) {
+                    toRestore.add(v);
+                } else if (style.pill && !hasNonEmptyText(v)) {
+                    toRestore.add(v);
+                } else if (isVoiceOrBannerView(v, rawTagOf(v))) {
+                    toRestore.add(v);
+                }
+            }
+        }
+        for (View v : toRestore) {
+            applyBackgroundState(v, false, Color.TRANSPARENT, 0, false);
+        }
+    }
+
+    private static boolean isVoiceOrBannerView(View view, String rawTag) {
+        if (rawTag.contains("voice") || rawTag.contains("dictation")
+                || rawTag.contains("banner") || rawTag.contains("notice")
+                || rawTag.contains("tooltip") || rawTag.contains("toast")
+                || rawTag.contains("promo") || rawTag.contains("inline_suggestion")) {
+            return true;
+        }
+        String idName = resourceEntryNameOf(view);
+        return idName.contains("voice") || idName.contains("dictation")
+                || idName.contains("banner") || idName.contains("notice")
+                || idName.contains("tooltip") || idName.contains("toast")
+                || idName.contains("promo") || idName.contains("status_bar");
     }
 
     private static void applyWideEnterKey(View root) {
@@ -224,12 +267,20 @@ public final class GboardToolbarButtonBackgroundRuntime {
                 || enterLp.weight <= 0f) {
             return;
         }
+        if (enterView.isPressed() || footerRow.isPressed()) {
+            return;
+        }
         View spaceView = findVisibleViewByEntryName(footerRow, "key_pos_space");
-        if (spaceView == null) {
+        if (spaceView == null || spaceView.isPressed()) {
             return;
         }
         java.util.ArrayList<View> rowKeys = new java.util.ArrayList<>();
         collectVisibleSoftKeys(footerRow, rowKeys);
+        for (int i = 0; i < rowKeys.size(); i++) {
+            if (rowKeys.get(i).isPressed()) {
+                return;
+            }
+        }
         int enterIdx = rowKeys.indexOf(enterView);
         if (enterIdx <= 1) {
             return;
@@ -524,7 +575,8 @@ public final class GboardToolbarButtonBackgroundRuntime {
         }
         String rawTag = rawTagOf(view);
         if (isKeyboardBodyContainer(view, rawTag)
-                || isNativeMicCircleTag(rawTag)) {
+                || isNativeMicCircleTag(rawTag)
+                || isVoiceOrBannerView(view, rawTag)) {
             return 0;
         }
 
