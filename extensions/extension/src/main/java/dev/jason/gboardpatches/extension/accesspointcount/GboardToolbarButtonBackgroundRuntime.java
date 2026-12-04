@@ -2,11 +2,9 @@ package dev.jason.gboardpatches.extension.accesspointcount;
 
 import android.app.Dialog;
 import android.content.SharedPreferences;
-import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.PorterDuff;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -173,10 +171,6 @@ public final class GboardToolbarButtonBackgroundRuntime {
     }
 
     private static void applyToDecor(View root) {
-        try {
-            applyFunctionKeyWhiteContent(root);
-        } catch (Throwable ignored) {
-        }
         SharedPreferences prefs = null;
         try {
             prefs = GboardFlagRuntimeContext.preferencesOrNull();
@@ -256,110 +250,6 @@ public final class GboardToolbarButtonBackgroundRuntime {
                 || idName.contains("banner") || idName.contains("notice")
                 || idName.contains("tooltip") || idName.contains("toast")
                 || idName.contains("promo") || idName.contains("status_bar");
-    }
-
-    private static void applyFunctionKeyWhiteContent(View view) {
-        if (view == null || view.getVisibility() != View.VISIBLE) {
-            return;
-        }
-        String simple = view.getClass().getSimpleName();
-        if ("SoftKeyView".equals(simple)) {
-            if (isWhiteContentTargetKey(view)) {
-                tintKeyContentWhite(view);
-            }
-            return;
-        }
-        if (view instanceof ViewGroup vg) {
-            int count = vg.getChildCount();
-            for (int i = 0; i < count; i++) {
-                applyFunctionKeyWhiteContent(vg.getChildAt(i));
-            }
-        }
-    }
-
-    private static boolean isWhiteContentTargetKey(View softKeyView) {
-        String idName = resourceEntryNameOf(softKeyView);
-        if ("key_pos_ime_action".equals(idName) || "key_pos_space".equals(idName)) {
-            return false;
-        }
-        if ("key_pos_del".equals(idName)
-                || "key_pos_shift".equals(idName)
-                || "key_pos_switch_to_symbol".equals(idName)
-                || "key_pos_bottom_symbol_1".equals(idName)
-                || "key_pos_bottom_symbol_2".equals(idName)
-                || "key_pos_comma".equals(idName)
-                || "key_pos_period".equals(idName)) {
-            return true;
-        }
-        return hasDarkKeytopTag(softKeyView) || hasTargetPunctuationOrSymbolLabel(softKeyView);
-    }
-
-    private static boolean hasDarkKeytopTag(View view) {
-        if (view == null) {
-            return false;
-        }
-        String tag = rawTagOf(view);
-        if (tag.contains(".keytop.dark") || tag.contains("keytop-dark")
-                || tag.contains(".keytop.function")) {
-            return true;
-        }
-        if (view instanceof ViewGroup vg) {
-            int count = vg.getChildCount();
-            for (int i = 0; i < count; i++) {
-                if (hasDarkKeytopTag(vg.getChildAt(i))) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    private static boolean hasTargetPunctuationOrSymbolLabel(View view) {
-        if (view instanceof TextView tv && view.getVisibility() == View.VISIBLE) {
-            CharSequence cs = tv.getText();
-            if (cs != null) {
-                String s = cs.toString().trim();
-                if (".".equals(s) || ",".equals(s) || "?123".equals(s)
-                        || "\\?123".equals(s) || "ABC".equals(s) || "=\\<".equals(s)) {
-                    return true;
-                }
-            }
-        }
-        if (view instanceof ViewGroup vg) {
-            int count = vg.getChildCount();
-            for (int i = 0; i < count; i++) {
-                if (hasTargetPunctuationOrSymbolLabel(vg.getChildAt(i))) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    private static void tintKeyContentWhite(View view) {
-        if (view == null) {
-            return;
-        }
-        if (view instanceof TextView tv) {
-            if (tv.getCurrentTextColor() != Color.WHITE) {
-                tv.setTextColor(Color.WHITE);
-            }
-            return;
-        }
-        if (view instanceof ImageView iv) {
-            String tag = rawTagOf(iv);
-            if (!tag.contains("keytop") && !tag.contains("background")) {
-                iv.setImageTintList(ColorStateList.valueOf(Color.WHITE));
-                iv.setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
-            }
-            return;
-        }
-        if (view instanceof ViewGroup vg) {
-            int count = vg.getChildCount();
-            for (int i = 0; i < count; i++) {
-                tintKeyContentWhite(vg.getChildAt(i));
-            }
-        }
     }
 
     private static Integer findNativeMicCircleColor(View view) {
