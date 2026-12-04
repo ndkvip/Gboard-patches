@@ -3,9 +3,12 @@ package dev.jason.gboardpatches.extension.webclipboard;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothServerSocket;
 import android.bluetooth.BluetoothSocket;
+import android.content.BroadcastReceiver;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
@@ -55,12 +58,14 @@ final class GboardBluetoothBridge {
     private final Context appContext;
     private final Callback callback;
     private final Object writeLock = new Object();
+    private final Object btStateLock = new Object();
 
     private volatile boolean running = false;
     private Thread acceptThread;
     private volatile BluetoothServerSocket serverSocket;
     private volatile BluetoothSocket activeClientSocket;
     private volatile DataOutputStream activeOut;
+    private BroadcastReceiver btStateReceiver;
 
     GboardBluetoothBridge(Context context, Callback callback) {
         this.appContext = context.getApplicationContext();
@@ -86,6 +91,7 @@ final class GboardBluetoothBridge {
         }
         running = true;
         activeInstance = this;
+        registerBluetoothStateReceiver();
         acceptThread = new Thread(this::runAcceptLoop, "GboardAirBridgeBT");
         acceptThread.setDaemon(true);
         acceptThread.start();
@@ -96,6 +102,10 @@ final class GboardBluetoothBridge {
         if (activeInstance == this) {
             activeInstance = null;
         }
+        unregisterBluetoothStateReceiver();
+        synchronized (btStateLock) {
+            btStateLock.notifyAll();
+        }
         closeQuietly(activeClientSocket);
         activeClientSocket = null;
         activeOut = null;
@@ -104,6 +114,49 @@ final class GboardBluetoothBridge {
         if (acceptThread != null) {
             acceptThread.interrupt();
             acceptThread = null;
+        }
+    }
+
+    private void registerBluetoothStateReceiver() {
+        if (btStateReceiver != null) {
+            return;
+        }
+        btStateReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (!BluetoothAdapter.ACTION_STATE_CHANGED.equals(intent.getAction())) {
+                    return;
+                }
+                int state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR);
+                if (state == BluetoothAdapter.STATE_ON) {
+                    synchronized (btStateLock) {
+                        btStateLock.notifyAll();
+                    }
+                } else if (state == BluetoothAdapter.STATE_TURNING_OFF || state == BluetoothAdapter.STATE_OFF) {
+                    closeQuietly(activeClientSocket);
+                    closeQuietly(serverSocket);
+                }
+            }
+        };
+        try {
+            IntentFilter filter = new IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED);
+            if (Build.VERSION.SDK_INT >= 33) {
+                appContext.registerReceiver(btStateReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                appContext.registerReceiver(btStateReceiver, filter);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void unregisterBluetoothStateReceiver() {
+        BroadcastReceiver r = btStateReceiver;
+        btStateReceiver = null;
+        if (r != null) {
+            try {
+                appContext.unregisterReceiver(r);
+            } catch (Throwable ignored) {
+            }
         }
     }
 
@@ -184,15 +237,23 @@ final class GboardBluetoothBridge {
 
     @SuppressWarnings("MissingPermission")
     private void runAcceptLoop() {
+        long errorBackoffMs = 5_000L;
         while (running && !Thread.currentThread().isInterrupted()) {
             try {
                 BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
                 if (adapter == null || !adapter.isEnabled() || !hasBluetoothConnectPermission()) {
-                    Thread.sleep(15_000L);
+                    // Event-driven wait: 0% CPU and 0 wakeups until Bluetooth turns ON or service stops
+                    synchronized (btStateLock) {
+                        if (running) {
+                            btStateLock.wait();
+                        }
+                    }
+                    errorBackoffMs = 5_000L;
                     continue;
                 }
                 BluetoothServerSocket ss = adapter.listenUsingRfcommWithServiceRecord(SERVICE_NAME, SERVICE_UUID);
                 serverSocket = ss;
+                errorBackoffMs = 5_000L;
                 Log.i(TAG, "Bluetooth RFCOMM server listening for AirBridge Mac");
                 while (running) {
                     BluetoothSocket client = ss.accept();
@@ -210,12 +271,15 @@ final class GboardBluetoothBridge {
                         closeQuietly(client);
                     }
                 }
+            } catch (InterruptedException ignored) {
+                break;
             } catch (Throwable t) {
                 closeQuietly(serverSocket);
                 serverSocket = null;
                 if (running) {
                     try {
-                        Thread.sleep(5_000L);
+                        Thread.sleep(errorBackoffMs);
+                        errorBackoffMs = Math.min(60_000L, errorBackoffMs * 2L);
                     } catch (InterruptedException ignored) {
                         break;
                     }

@@ -341,9 +341,14 @@ final class GboardAirBridgeCompanion {
                 String name = Build.MODEL != null ? Build.MODEL : "Android";
 
                 while (running && !Thread.currentThread().isInterrupted()) {
+                    if (!isScreenInteractive()) {
+                        burst = 0;
+                        Thread.sleep(60_000L);
+                        continue;
+                    }
                     long now = System.currentTimeMillis();
                     boolean macRecentlyActive = (now - lastMacActivityMs) < 90_000L;
-                    if (!isWifiConnected() || !isScreenInteractive() || macRecentlyActive) {
+                    if (macRecentlyActive || !isWifiConnected()) {
                         burst = 0;
                         Thread.sleep(30_000L);
                         continue;
