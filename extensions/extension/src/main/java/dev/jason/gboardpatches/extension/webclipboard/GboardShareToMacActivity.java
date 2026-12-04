@@ -78,13 +78,17 @@ public final class GboardShareToMacActivity extends Activity {
             macPort = GboardAirBridgeCompanion.DEFAULT_MAC_RECEIVER_PORT;
         }
 
-        if (macIp == null || macIp.trim().isEmpty()) {
-            showToast("Chưa thấy Mac — hãy mở AirBridge trên Mac trước");
+        GboardBluetoothBridge bt = GboardBluetoothBridge.active();
+        boolean hasBt = bt != null && bt.isClientConnected();
+        boolean hasLan = macIp != null && !macIp.trim().isEmpty();
+
+        if (!hasLan && !hasBt) {
+            showToast("Chưa thấy Mac — hãy mở AirBridge trên Mac (Wi-Fi/Hotspot/Bluetooth)");
             finish();
             return;
         }
 
-        final String targetIp = macIp.trim();
+        final String targetIp = hasLan ? macIp.trim() : "";
         final int targetPort = macPort;
 
         if (!uris.isEmpty()) {
@@ -116,20 +120,37 @@ public final class GboardShareToMacActivity extends Activity {
             String name = queryFileName(resolver, uri, fallbackMime);
             long size = queryFileSize(resolver, uri);
             lastName = name;
-            try (InputStream in = resolver.openInputStream(uri)) {
-                if (in == null) {
-                    lastError = "Không đọc được " + name;
-                    continue;
+            boolean sentThis = false;
+            if (!macIp.isEmpty()) {
+                try (InputStream in = resolver.openInputStream(uri)) {
+                    if (in != null) {
+                        int status = streamFileOverSocket(macIp, macPort, name, size, in);
+                        if (status >= 200 && status < 300) {
+                            sentCount++;
+                            sentThis = true;
+                        } else {
+                            lastError = "Mac trả về lỗi (" + status + ")";
+                        }
+                    }
+                } catch (Throwable t) {
+                    Log.w(TAG, "LAN send failed for " + name + ", trying Bluetooth fallback", t);
+                    lastError = "Không nối được Mac (" + macIp + ")";
                 }
-                int status = streamFileOverSocket(macIp, macPort, name, size, in);
-                if (status >= 200 && status < 300) {
-                    sentCount++;
-                } else {
-                    lastError = "Mac trả về lỗi (" + status + ")";
+            }
+            if (!sentThis) {
+                GboardBluetoothBridge bt = GboardBluetoothBridge.active();
+                if (bt != null && bt.isClientConnected() && size >= 0L) {
+                    try (InputStream in = resolver.openInputStream(uri)) {
+                        if (in != null && bt.sendFile(name, size, in)) {
+                            sentCount++;
+                            sentThis = true;
+                        }
+                    } catch (Throwable t) {
+                        Log.w(TAG, "Bluetooth fallback send failed for " + name, t);
+                    }
                 }
-            } catch (Throwable t) {
-                Log.w(TAG, "Failed sending " + name + " to " + macIp + ":" + macPort, t);
-                lastError = "Không nối được Mac (" + macIp + ")";
+            }
+            if (!sentThis) {
                 break;
             }
         }
@@ -160,28 +181,36 @@ public final class GboardShareToMacActivity extends Activity {
             ClipboardSyncService.publishPhoneClipboardIfActive(text);
         } catch (Throwable ignored) {
         }
-        try {
-            byte[] body = text.getBytes(StandardCharsets.UTF_8);
-            try (Socket sock = new Socket()) {
-                sock.setTcpNoDelay(true);
-                sock.connect(new InetSocketAddress(macIp, macPort), 5000);
-                sock.setSoTimeout(10_000);
-                String hdr = "POST /receive-text HTTP/1.1\r\n"
-                        + "Host: " + macIp + ":" + macPort + "\r\n"
-                        + "Content-Type: text/plain; charset=utf-8\r\n"
-                        + "Content-Length: " + body.length + "\r\n"
-                        + "Connection: close\r\n\r\n";
-                OutputStream os = sock.getOutputStream();
-                os.write(hdr.getBytes(StandardCharsets.US_ASCII));
-                os.write(body);
-                os.flush();
-                BufferedReader br = new BufferedReader(
-                        new InputStreamReader(sock.getInputStream(), StandardCharsets.US_ASCII));
-                String statusLine = br.readLine();
-                ok = statusLine != null && statusLine.contains(" 200");
+        if (!macIp.isEmpty()) {
+            try {
+                byte[] body = text.getBytes(StandardCharsets.UTF_8);
+                try (Socket sock = new Socket()) {
+                    sock.setTcpNoDelay(true);
+                    sock.connect(new InetSocketAddress(macIp, macPort), 5000);
+                    sock.setSoTimeout(10_000);
+                    String hdr = "POST /receive-text HTTP/1.1\r\n"
+                            + "Host: " + macIp + ":" + macPort + "\r\n"
+                            + "Content-Type: text/plain; charset=utf-8\r\n"
+                            + "Content-Length: " + body.length + "\r\n"
+                            + "Connection: close\r\n\r\n";
+                    OutputStream os = sock.getOutputStream();
+                    os.write(hdr.getBytes(StandardCharsets.US_ASCII));
+                    os.write(body);
+                    os.flush();
+                    BufferedReader br = new BufferedReader(
+                            new InputStreamReader(sock.getInputStream(), StandardCharsets.US_ASCII));
+                    String statusLine = br.readLine();
+                    ok = statusLine != null && statusLine.contains(" 200");
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "LAN text send failed, trying Bluetooth", t);
             }
-        } catch (Throwable t) {
-            Log.w(TAG, "Failed sending text to " + macIp + ":" + macPort, t);
+        }
+        if (!ok) {
+            GboardBluetoothBridge bt = GboardBluetoothBridge.active();
+            if (bt != null && bt.isClientConnected()) {
+                ok = bt.sendText(text);
+            }
         }
 
         final boolean finalOk = ok;

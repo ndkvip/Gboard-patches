@@ -291,11 +291,30 @@ final class GboardAirBridgeCompanion {
     private boolean isWifiConnected() {
         try {
             ConnectivityManager cm = (ConnectivityManager) appContext.getSystemService(Context.CONNECTIVITY_SERVICE);
-            if (cm == null) return false;
-            Network active = cm.getActiveNetwork();
-            if (active == null) return false;
-            NetworkCapabilities caps = cm.getNetworkCapabilities(active);
-            return caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
+            if (cm != null) {
+                Network active = cm.getActiveNetwork();
+                if (active != null) {
+                    NetworkCapabilities caps = cm.getNetworkCapabilities(active);
+                    if (caps != null && (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                            || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))) {
+                        return true;
+                    }
+                }
+            }
+            // Also detect Android Personal Hotspot / Wi-Fi Direct / Bluetooth PAN local interfaces
+            for (NetworkInterface ni : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                if (!ni.isUp() || ni.isLoopback()) continue;
+                String name = safeLower(ni.getName());
+                if (name.startsWith("ap") || name.startsWith("swlan") || name.startsWith("softap")
+                        || name.startsWith("p2p") || name.startsWith("bt-pan") || name.startsWith("bt-vnet")) {
+                    for (InterfaceAddress ia : ni.getInterfaceAddresses()) {
+                        if (ia.getAddress() != null && !ia.getAddress().isLoopbackAddress()) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
         } catch (Throwable ignored) {
             return false;
         }
@@ -699,7 +718,7 @@ final class GboardAirBridgeCompanion {
         out.flush();
     }
 
-    private void showTransferNotification(String fileName, long written, long total,
+    void showTransferNotification(String fileName, long written, long total,
             boolean done, Uri openUri, String mime) {
         try {
             NotificationManager nm = (NotificationManager) appContext.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -950,6 +969,10 @@ final class GboardAirBridgeCompanion {
         if (mb >= 1.0) return String.format(Locale.US, "%.1f MB", mb);
         if (kb >= 1.0) return String.format(Locale.US, "%.0f KB", kb);
         return bytes + " B";
+    }
+
+    static String guessMimeType(String name) {
+        return guessMime(name);
     }
 
     private static String guessMime(String name) {

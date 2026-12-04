@@ -92,6 +92,7 @@ public final class ClipboardSyncService extends Service {
     private volatile String pendingUnlockText;
     private volatile ClipData pendingUnlockImageClip;
     private GboardAirBridgeCompanion airBridgeCompanion;
+    private GboardBluetoothBridge bluetoothBridge;
 
     public static void startOrUpdate(Context context) {
         if (context == null || !WebClipboardLocalNetworkPermission.isGranted(context)) {
@@ -202,9 +203,37 @@ public final class ClipboardSyncService extends Service {
                 if (portal != null) {
                     portal.publishPhoneImage(bytes, mime);
                 }
+                GboardBluetoothBridge bt = bluetoothBridge;
+                if (bt != null && bt.isClientConnected()) {
+                    bt.sendImage(bytes);
+                }
+            });
+            bluetoothBridge = new GboardBluetoothBridge(this, new GboardBluetoothBridge.Callback() {
+                @Override
+                public void onMacTextClipboard(String text) {
+                    applyWebClipboardToPhone(text);
+                }
+
+                @Override
+                public void onMacImageClipboard(byte[] imageBytes, String mimeType) {
+                    try {
+                        applyWebClipboardImageToPhone(imageBytes, mimeType, "bt_image.png");
+                    } catch (Throwable ignored) {
+                    }
+                }
+
+                @Override
+                public void onFileProgress(String fileName, long written, long total,
+                        boolean done, Uri uri, String mime) {
+                    GboardAirBridgeCompanion comp = airBridgeCompanion;
+                    if (comp != null) {
+                        comp.showTransferNotification(fileName, written, total, done, uri, mime);
+                    }
+                }
             });
             refreshWebPortal();
             airBridgeCompanion.start();
+            bluetoothBridge.start();
         } catch (Throwable throwable) {
             Log.w(TAG, "Web Clipboard service onCreate failed", throwable);
             stopSelf();
@@ -272,6 +301,10 @@ public final class ClipboardSyncService extends Service {
             Log.i(TAG, LOG_PREFIX + " service onDestroy portal=" + describePortal(webPortal));
             if (activeService == this) {
                 activeService = null;
+            }
+            if (bluetoothBridge != null) {
+                bluetoothBridge.stop();
+                bluetoothBridge = null;
             }
             if (airBridgeCompanion != null) {
                 airBridgeCompanion.stop();
@@ -736,6 +769,10 @@ public final class ClipboardSyncService extends Service {
             return;
         }
         publishClipboardToPortal(text);
+        GboardBluetoothBridge bt = bluetoothBridge;
+        if (bt != null && bt.isClientConnected()) {
+            clipboardPublishExecutor.execute(() -> bt.sendText(text));
+        }
     }
 
     private void seedPortalFromCurrentClipboard(ClipboardSyncWebPortal portal) {
