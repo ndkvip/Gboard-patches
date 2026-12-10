@@ -1,7 +1,7 @@
 {
-    "created_at": "2026-12-03T12:22:00",
-    "description": "### ✨ Merged Upstream v4.7.0 + AirBridge Companion & Custom Enhancements\n\n* **Upstream v4.5.0–v4.7.0:** Web Clipboard image transfer, Backup & Restore Gboard data (ZIP), Snippets & Scripts panel, Second Toolbar Row + layout controls, Hide Long-Press Accents, custom clipboard columns, 11 settings languages, Frosted Glass blur fixes.\n* **AirBridge Companion (Single-Port & Ultra-Low-Battery):** Integrated AirBridge `/api/*` on Web Clipboard's single port, Android Share Sheet (`Gửi sang Mac`), `Quét QR` drawer tile, OPPO Fluid Cloud Live Updates, unlock clipboard flush, Wi-Fi/screen-aware UDP beacon, and 25s SSE heartbeat.\n* **UI Customizations:** Frosted Glass toolbar button backgrounds & wide Enter (`Go`) key.",
-    "download_url": "https://github.com/ndkvip/Gboard-patches/releases/download/v4.8.1/patches-4.8.1.mpp",
-    "signature_download_url": "",
-    "version": "4.8.1"
+  "created_at": "2026-12-10T23:42:00",
+  "description": "### ✨ Merged Upstream v5.0.0 + AirBridge Companion (LAN / Hotspot / Bluetooth)\n\n* **Upstream v5.0.0:** Emoji Kitchen Browse, toolbar-pinned script actions, Web Clipboard wrong code limit, Frosted Glass & Split Keyboard fixes, and Gboard `18.8.3.1022711984-release-arm64-v8a` support.\n* **AirBridge Companion:** Built-in `/api/*` server on port `:8080`, 2-way clipboard text & screenshot sync, Share-to-Mac (`Gửi sang Mac`), Hotspot Direct & Bluetooth RFCOMM fallback with battery optimization.",
+  "download_url": "https://github.com/ndkvip/Gboard-patches/releases/download/v5.0.0/patches-5.0.0.mpp",
+  "signature_download_url": "",
+  "version": "5.0.0"
 }
