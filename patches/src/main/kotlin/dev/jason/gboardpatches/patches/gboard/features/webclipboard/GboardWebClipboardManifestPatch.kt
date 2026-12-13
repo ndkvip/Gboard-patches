@@ -197,6 +197,8 @@ private val WEB_CLIPBOARD_PERMISSIONS = listOf(
     "android.permission.POST_PROMOTED_NOTIFICATIONS",
     "android.permission.BLUETOOTH",
     "android.permission.BLUETOOTH_CONNECT",
+    "android.permission.BLUETOOTH_SCAN",
+    "android.permission.BLUETOOTH_ADVERTISE",
     "android.permission.CHANGE_WIFI_MULTICAST_STATE"
 )
 

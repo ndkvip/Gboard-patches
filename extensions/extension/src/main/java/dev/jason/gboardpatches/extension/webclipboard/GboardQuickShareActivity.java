@@ -270,7 +270,7 @@ public final class GboardQuickShareActivity extends Activity implements GboardQu
         emptyRadarContainer.addView(emptyTitleView, etLp);
 
         emptyHintView = new TextView(this);
-        emptyHintView.setText("Mở Quick Share (Mọi người) trên máy nhận cùng mạng Wi-Fi");
+        emptyHintView.setText("Mở Quick Share (Mọi người) trên máy nhận (Wi-Fi hoặc Bluetooth)");
         emptyHintView.setTextColor(colorTextSecondary);
         emptyHintView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         emptyHintView.setGravity(Gravity.CENTER);
@@ -441,7 +441,7 @@ public final class GboardQuickShareActivity extends Activity implements GboardQu
         infoCol.addView(nameTv);
 
         TextView addrTv = new TextView(this);
-        String sub = peer.address.isEmpty() ? "Quick Share • LAN" : "Quick Share • " + peer.address;
+        String sub = peer.address.isEmpty() ? "Quick Share • Bluetooth" : "Quick Share • " + peer.address;
         addrTv.setText(sub);
         addrTv.setTextColor(colorTextSecondary);
         addrTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);

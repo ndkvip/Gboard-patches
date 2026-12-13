@@ -76,7 +76,10 @@ final class GboardQuickShareBridge {
         }
     }
 
-    private static native boolean nativeStart(String deviceName, String downloadDir, String ipAddr, int prefixLen);
+    private static native int nativeStart(String deviceName, String downloadDir, String ipAddr, int prefixLen);
+    private static native void nativeSetBtProxy(int port, String token);
+    private static native void nativeFoundBlePeer(String endpointIdHex, String name, int kind, String btMac);
+    private static native void nativeNudge();
     private static native void nativeSetLooking(boolean on);
     private static native String nativePollEvent();
     private static native void nativeAnswer(String jobId, boolean accept);
@@ -92,6 +95,7 @@ final class GboardQuickShareBridge {
     private Thread pollThread;
     private WifiManager.MulticastLock multicastLock;
     private File rxStageDir;
+    private GboardQuickShareBluetooth bluetoothTransport;
 
     GboardQuickShareBridge(Context context) {
         this.appContext = context.getApplicationContext();
@@ -125,9 +129,13 @@ final class GboardQuickShareBridge {
             return true;
         }
         String[] ipAndPrefix = findLanIpv4AndPrefix();
-        if (ipAndPrefix == null) {
-            Log.i(TAG, "No active LAN IPv4 interface for Quick Share");
-            return false;
+        String ip = ipAndPrefix != null ? ipAndPrefix[0] : "";
+        int prefix = 24;
+        if (ipAndPrefix != null) {
+            try {
+                prefix = Integer.parseInt(ipAndPrefix[1]);
+            } catch (Throwable ignored) {
+            }
         }
         rxStageDir = new File(appContext.getCacheDir(), "quickshare_rx");
         if (!rxStageDir.exists()) {
@@ -136,25 +144,42 @@ final class GboardQuickShareBridge {
         }
         String deviceName = Build.MODEL != null && !Build.MODEL.trim().isEmpty()
                 ? Build.MODEL.trim() : "Android";
-        int prefix = 24;
-        try {
-            prefix = Integer.parseInt(ipAndPrefix[1]);
-        } catch (Throwable ignored) {
-        }
         ensureChannel();
-        acquireMulticastLock();
-        boolean ok = nativeStart(deviceName, rxStageDir.getAbsolutePath(), ipAndPrefix[0], prefix);
-        if (!ok) {
+        if (!ip.isEmpty()) {
+            acquireMulticastLock();
+        }
+        int btRxPort = nativeStart(deviceName, rxStageDir.getAbsolutePath(), ip, prefix);
+        if (btRxPort <= 0) {
             releaseMulticastLock();
-            Log.w(TAG, "nativeStart returned false for " + ipAndPrefix[0] + "/" + prefix);
+            Log.w(TAG, "nativeStart failed (ip=" + ip + "/" + prefix + ")");
             return false;
+        }
+        bluetoothTransport = new GboardQuickShareBluetooth(appContext, new GboardQuickShareBluetooth.Listener() {
+            @Override
+            public void onBlePeer(String endpointIdHex, String name, int deviceType, String btMac) {
+                if (running && nativeLoaded) {
+                    nativeFoundBlePeer(endpointIdHex, name, deviceType, btMac);
+                }
+            }
+
+            @Override
+            public void onFastInitNudge() {
+                if (running && nativeLoaded) {
+                    nativeNudge();
+                }
+            }
+        });
+        bluetoothTransport.start(btRxPort);
+        int txPort = bluetoothTransport.getTxProxyPort();
+        if (txPort > 0) {
+            nativeSetBtProxy(txPort, bluetoothTransport.getProxyToken());
         }
         running = true;
         activeInstance = this;
         pollThread = new Thread(this::runEventLoop, "GboardQuickShareEvents");
         pollThread.setDaemon(true);
         pollThread.start();
-        Log.i(TAG, "Quick Share LAN engine started on " + ipAndPrefix[0] + "/" + prefix);
+        Log.i(TAG, "Quick Share started (LAN=" + (ip.isEmpty() ? "off" : ip + "/" + prefix) + ", BT rx=" + btRxPort + " tx=" + txPort + ")");
         return true;
     }
 
@@ -163,6 +188,10 @@ final class GboardQuickShareBridge {
         looking = false;
         if (activeInstance == this) {
             activeInstance = null;
+        }
+        if (bluetoothTransport != null) {
+            bluetoothTransport.stop();
+            bluetoothTransport = null;
         }
         if (nativeLoaded) {
             try {
@@ -191,6 +220,9 @@ final class GboardQuickShareBridge {
         looking = on;
         if (running && nativeLoaded) {
             nativeSetLooking(on);
+        }
+        if (bluetoothTransport != null) {
+            bluetoothTransport.setLooking(on);
         }
     }
 
