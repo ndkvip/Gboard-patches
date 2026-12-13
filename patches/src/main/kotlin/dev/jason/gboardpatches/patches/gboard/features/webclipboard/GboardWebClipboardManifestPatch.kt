@@ -175,14 +175,13 @@ private fun ensureShareIntentFilter(
 context(context: ResourcePatchContext)
 private fun copyWebClipboardTileDrawable() = with(context) {
     listOf(
-        "ic_web_clipboard_tile.xml",
-        "ic_quickshare_launcher.xml",
-        "ic_airbridge_mac.xml",
-    ).forEach { fileName ->
-        val resourcePath = "$WEB_CLIPBOARD_RESOURCE_ROOT/drawable/$fileName"
+        "$WEB_CLIPBOARD_RESOURCE_ROOT/drawable/ic_web_clipboard_tile.xml" to "res/drawable/ic_web_clipboard_tile.xml",
+        "quickshare/drawable/ic_quickshare_launcher.xml" to "res/drawable/ic_quickshare_launcher.xml",
+        "quickshare/drawable/ic_airbridge_mac.xml" to "res/drawable/ic_airbridge_mac.xml",
+    ).forEach { (resourcePath, targetPath) ->
         val bytes = object {}.javaClass.classLoader.getResourceAsStream(resourcePath)?.use { it.readBytes() }
             ?: error("Web Clipboard drawable resource \"$resourcePath\" not found")
-        val targetFile = this["res/drawable/$fileName", false]
+        val targetFile = this[targetPath, false]
         targetFile.parentFile?.mkdirs()
         targetFile.outputStream().use { it.write(bytes) }
     }
