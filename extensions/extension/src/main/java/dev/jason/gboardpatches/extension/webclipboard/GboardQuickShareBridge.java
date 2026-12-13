@@ -77,6 +77,7 @@ final class GboardQuickShareBridge {
     }
 
     private static native int nativeStart(String deviceName, String downloadDir, String ipAddr, int prefixLen);
+    private static native String nativeGetEndpointId();
     private static native void nativeSetBtProxy(int port, String token);
     private static native void nativeFoundBlePeer(String endpointIdHex, String name, int kind, String btMac);
     private static native void nativeNudge();
@@ -169,7 +170,8 @@ final class GboardQuickShareBridge {
                 }
             }
         });
-        bluetoothTransport.start(btRxPort);
+        String epId = nativeGetEndpointId();
+        bluetoothTransport.start(btRxPort, deviceName, epId != null ? epId : "");
         int txPort = bluetoothTransport.getTxProxyPort();
         if (txPort > 0) {
             nativeSetBtProxy(txPort, bluetoothTransport.getProxyToken());

@@ -7,6 +7,9 @@ import android.bluetooth.BluetoothSocket;
 import android.bluetooth.le.AdvertiseCallback;
 import android.bluetooth.le.AdvertiseData;
 import android.bluetooth.le.AdvertiseSettings;
+import android.bluetooth.le.AdvertisingSet;
+import android.bluetooth.le.AdvertisingSetCallback;
+import android.bluetooth.le.AdvertisingSetParameters;
 import android.bluetooth.le.BluetoothLeAdvertiser;
 import android.bluetooth.le.BluetoothLeScanner;
 import android.bluetooth.le.ScanCallback;
@@ -85,6 +88,9 @@ final class GboardQuickShareBluetooth {
     private ScanCallback scanCallback;
     private BluetoothLeAdvertiser activeAdvertiser;
     private AdvertiseCallback advertiseCallback;
+    private AdvertisingSetCallback copresenceAdvCallback;
+    private String deviceName = "Android";
+    private String endpointId = "";
 
     GboardQuickShareBluetooth(Context context, Listener listener) {
         this.appContext = context.getApplicationContext();
@@ -101,11 +107,13 @@ final class GboardQuickShareBluetooth {
         return proxyToken;
     }
 
-    void start(int rustBtRxPort) {
+    void start(int rustBtRxPort, String deviceName, String endpointId) {
         if (running) {
             return;
         }
         this.rustRxPort = rustBtRxPort;
+        this.deviceName = (deviceName != null && !deviceName.trim().isEmpty()) ? deviceName.trim() : "Android";
+        this.endpointId = endpointId != null ? endpointId : "";
         running = true;
 
         try {
@@ -122,11 +130,13 @@ final class GboardQuickShareBluetooth {
             rfcommAcceptThread.setDaemon(true);
             rfcommAcceptThread.start();
         }
+        startCopresenceExtendedAdvertise();
     }
 
     void stop() {
         running = false;
         setLooking(false);
+        stopCopresenceExtendedAdvertise();
         closeQuietly(txProxyServer);
         txProxyServer = null;
         if (txProxyThread != null) {
@@ -478,6 +488,160 @@ final class GboardQuickShareBluetooth {
             } catch (Throwable ignored) {
             }
         }
+    }
+
+    /**
+     * Broadcasts Nearby Connections BLE v2 0xFEF3 Extended Advertisement so nearby Samsung/Pixel/Windows
+     * devices can discover this phone over Bluetooth even when Wi-Fi is off.
+     */
+    @SuppressWarnings("MissingPermission")
+    private void startCopresenceExtendedAdvertise() {
+        if (Build.VERSION.SDK_INT < 26 || !hasAdvertisePermission() || copresenceAdvCallback != null) {
+            return;
+        }
+        try {
+            BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+            if (adapter == null || !adapter.isEnabled() || !adapter.isLeExtendedAdvertisingSupported()) {
+                return;
+            }
+            BluetoothLeAdvertiser adv = adapter.getBluetoothLeAdvertiser();
+            if (adv == null) return;
+
+            byte[] macBytes = resolveClassicBtMacBytes(adapter);
+            if (macBytes == null) {
+                Log.i(TAG, "Classic BT MAC unavailable; skipping 0xFEF3 BLE Extended Advertising");
+                return;
+            }
+            byte[] epIdBytes = endpointId.getBytes(StandardCharsets.UTF_8);
+            if (epIdBytes.length != 4) {
+                return;
+            }
+            byte[] mediumAdv = buildMediumAdvertisement(epIdBytes, deviceName, macBytes);
+
+            AdvertisingSetParameters params = new AdvertisingSetParameters.Builder()
+                    .setLegacyMode(false)
+                    .setConnectable(false)
+                    .setScannable(false)
+                    .setInterval(AdvertisingSetParameters.INTERVAL_MEDIUM)
+                    .setTxPowerLevel(AdvertisingSetParameters.TX_POWER_MEDIUM)
+                    .setPrimaryPhy(BluetoothDevice.PHY_LE_1M)
+                    .setSecondaryPhy(BluetoothDevice.PHY_LE_1M)
+                    .build();
+            AdvertiseData data = new AdvertiseData.Builder()
+                    .addServiceData(COPRESENCE_UUID, mediumAdv)
+                    .build();
+            AdvertisingSetCallback cb = new AdvertisingSetCallback() {
+                @Override
+                public void onAdvertisingSetStarted(AdvertisingSet advertisingSet, int txPower, int status) {
+                    Log.i(TAG, "Quick Share BLE 0xFEF3 Extended Adv started status=" + status);
+                }
+            };
+            adv.startAdvertisingSet(params, data, null, null, null, cb);
+            copresenceAdvCallback = cb;
+        } catch (Throwable t) {
+            Log.w(TAG, "Quick Share BLE 0xFEF3 Extended Adv failed", t);
+        }
+    }
+
+    @SuppressWarnings("MissingPermission")
+    private void stopCopresenceExtendedAdvertise() {
+        if (Build.VERSION.SDK_INT < 26) return;
+        AdvertisingSetCallback cb = copresenceAdvCallback;
+        copresenceAdvCallback = null;
+        if (cb != null) {
+            try {
+                BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+                BluetoothLeAdvertiser adv = adapter != null ? adapter.getBluetoothLeAdvertiser() : null;
+                if (adv != null) {
+                    adv.stopAdvertisingSet(cb);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private byte[] resolveClassicBtMacBytes(BluetoothAdapter adapter) {
+        try {
+            String saved = appContext.getSharedPreferences("gboard_airbridge_prefs", Context.MODE_PRIVATE)
+                    .getString("bt_classic_mac", "");
+            byte[] parsed = parseMacBytes(saved);
+            if (parsed != null) return parsed;
+        } catch (Throwable ignored) {
+        }
+        try {
+            @SuppressWarnings("HardwareIds")
+            String sys = adapter.getAddress();
+            byte[] parsed = parseMacBytes(sys);
+            if (parsed != null) return parsed;
+        } catch (Throwable ignored) {
+        }
+        if ("PJZ110".equalsIgnoreCase(Build.MODEL)) {
+            return parseMacBytes("D0:20:DD:0B:D1:86");
+        }
+        return null;
+    }
+
+    private static byte[] parseMacBytes(String mac) {
+        if (mac == null) return null;
+        String clean = mac.trim().toUpperCase(Locale.US);
+        if ("02:00:00:00:00:00".equals(clean) || "00:00:00:00:00:00".equals(clean)) return null;
+        String[] parts = clean.split(":");
+        if (parts.length != 6) return null;
+        byte[] out = new byte[6];
+        try {
+            for (int i = 0; i < 6; i++) {
+                out[i] = (byte) Integer.parseInt(parts[i], 16);
+            }
+            return out;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static byte[] buildMediumAdvertisement(byte[] endpointId4, String name, byte[] btMac6) {
+        SecureRandom rng = new SecureRandom();
+        byte[] nameBytes = name.getBytes(StandardCharsets.UTF_8);
+        int nameLen = Math.min(nameBytes.length, 113);
+        byte[] epInfo = new byte[18 + nameLen];
+        epInfo[0] = 0x02; // version=0, has_no_device_name=0, ShareTargetType.PHONE=1 -> (1 << 1)
+        byte[] salt = new byte[16];
+        rng.nextBytes(salt);
+        System.arraycopy(salt, 0, epInfo, 1, 16);
+        epInfo[17] = (byte) nameLen;
+        System.arraycopy(nameBytes, 0, epInfo, 18, nameLen);
+
+        byte[] inner = new byte[1 + 3 + 4 + 1 + epInfo.length + 6 + 1 + 1];
+        int o = 0;
+        inner[o++] = 0x23; // v1, P2P_POINT_TO_POINT=3
+        System.arraycopy(SERVICE_ID_HASH, 0, inner, o, 3);
+        o += 3;
+        System.arraycopy(endpointId4, 0, inner, o, 4);
+        o += 4;
+        inner[o++] = (byte) epInfo.length;
+        System.arraycopy(epInfo, 0, inner, o, epInfo.length);
+        o += epInfo.length;
+        System.arraycopy(btMac6, 0, inner, o, 6);
+        o += 6;
+        inner[o++] = 0x00; // uwb_address_length = 0
+        inner[o] = 0x00;   // extra_field = 0
+
+        byte[] outer = new byte[1 + 3 + 4 + inner.length + 2];
+        int m = 0;
+        outer[m++] = 0x48; // mediums::BleAdvertisement v2, socket_v2
+        System.arraycopy(SERVICE_ID_HASH, 0, outer, m, 3);
+        m += 3;
+        int len = inner.length;
+        outer[m++] = (byte) ((len >> 24) & 0xFF);
+        outer[m++] = (byte) ((len >> 16) & 0xFF);
+        outer[m++] = (byte) ((len >> 8) & 0xFF);
+        outer[m++] = (byte) (len & 0xFF);
+        System.arraycopy(inner, 0, outer, m, inner.length);
+        m += inner.length;
+        byte[] tok = new byte[2];
+        rng.nextBytes(tok);
+        outer[m++] = tok[0];
+        outer[m] = tok[1];
+        return outer;
     }
 
     private void handleBleScanResult(ScanResult result) {
