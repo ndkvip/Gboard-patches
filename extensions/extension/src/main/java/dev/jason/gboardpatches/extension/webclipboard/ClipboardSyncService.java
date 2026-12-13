@@ -93,6 +93,7 @@ public final class ClipboardSyncService extends Service {
     private volatile ClipData pendingUnlockImageClip;
     private GboardAirBridgeCompanion airBridgeCompanion;
     private GboardBluetoothBridge bluetoothBridge;
+    private GboardQuickShareBridge quickShareBridge;
 
     public static void startOrUpdate(Context context) {
         if (context == null || !WebClipboardLocalNetworkPermission.isGranted(context)) {
@@ -240,6 +241,8 @@ public final class ClipboardSyncService extends Service {
             refreshWebPortal();
             airBridgeCompanion.start();
             bluetoothBridge.start();
+            quickShareBridge = new GboardQuickShareBridge(this);
+            quickShareBridge.start();
         } catch (Throwable throwable) {
             Log.w(TAG, "Web Clipboard service onCreate failed", throwable);
             stopSelf();
@@ -307,6 +310,10 @@ public final class ClipboardSyncService extends Service {
             Log.i(TAG, LOG_PREFIX + " service onDestroy portal=" + describePortal(webPortal));
             if (activeService == this) {
                 activeService = null;
+            }
+            if (quickShareBridge != null) {
+                quickShareBridge.stop();
+                quickShareBridge = null;
             }
             if (bluetoothBridge != null) {
                 bluetoothBridge.stop();

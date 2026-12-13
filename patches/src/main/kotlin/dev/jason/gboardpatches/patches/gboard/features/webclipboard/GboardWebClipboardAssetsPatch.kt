@@ -12,6 +12,7 @@ internal val gboardWebClipboardAssetsPatch = resourcePatch(
 
     finalize {
         copyBundledWebClipboardAssets()
+        copyBundledQuickShareNativeLib()
     }
 }
 
@@ -24,6 +25,19 @@ private fun copyBundledWebClipboardAssets() = with(context) {
         targetFile.outputStream().use { output ->
             output.write(assetBytes)
         }
+    }
+}
+
+context(context: ResourcePatchContext)
+private fun copyBundledQuickShareNativeLib() = with(context) {
+    val resourceClassLoader = object {}.javaClass.classLoader
+    val bytes = resourceClassLoader.getResourceAsStream("quickshare/arm64-v8a/libquickshare_jni.so")
+        ?.use { it.readBytes() }
+        ?: error("Bundled Quick Share native library quickshare/arm64-v8a/libquickshare_jni.so not found")
+    val targetFile = this["lib/arm64-v8a/libquickshare_jni.so", false]
+    targetFile.parentFile?.mkdirs()
+    targetFile.outputStream().use { output ->
+        output.write(bytes)
     }
 }
 

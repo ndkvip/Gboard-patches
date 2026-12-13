@@ -124,6 +124,27 @@ internal fun applyGboardWebClipboardManifest(document: Document) {
     }
     ensureShareIntentFilter(document, shareToMacActivity, ACTION_SEND)
     ensureShareIntentFilter(document, shareToMacActivity, ACTION_SEND_MULTIPLE)
+
+    val quickShareActivity = ensureManifestComponent(
+        document,
+        application,
+        "activity",
+        QUICK_SHARE_ACTIVITY_CLASS,
+    ).apply {
+        setManifestAndroidAttribute("exported", "true")
+        setManifestAndroidAttribute("label", "Quick Share (LAN)")
+        setManifestAndroidAttribute("theme", "@android:style/Theme.Translucent.NoTitleBar")
+        setManifestAndroidAttribute("excludeFromRecents", "true")
+    }
+    ensureShareIntentFilter(document, quickShareActivity, ACTION_SEND)
+    ensureShareIntentFilter(document, quickShareActivity, ACTION_SEND_MULTIPLE)
+
+    ensureManifestComponent(
+        document,
+        application,
+        "receiver",
+        QUICK_SHARE_RECEIVER_CLASS,
+    ).setManifestAndroidAttribute("exported", "false")
 }
 
 private fun ensureShareIntentFilter(
@@ -164,7 +185,8 @@ private val WEB_CLIPBOARD_PERMISSIONS = listOf(
     "android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE",
     "android.permission.POST_PROMOTED_NOTIFICATIONS",
     "android.permission.BLUETOOTH",
-    "android.permission.BLUETOOTH_CONNECT"
+    "android.permission.BLUETOOTH_CONNECT",
+    "android.permission.CHANGE_WIFI_MULTICAST_STATE"
 )
 
 private const val PATCHES_SETTINGS_ACTIVITY_CLASS =
@@ -179,6 +201,10 @@ private const val WEB_CLIPBOARD_PACKAGE_REPLACED_RECEIVER_CLASS =
     "dev.jason.gboardpatches.extension.webclipboard.WebClipboardPackageReplacedReceiver"
 private const val SHARE_TO_MAC_ACTIVITY_CLASS =
     "dev.jason.gboardpatches.extension.webclipboard.GboardShareToMacActivity"
+private const val QUICK_SHARE_ACTIVITY_CLASS =
+    "dev.jason.gboardpatches.extension.webclipboard.GboardQuickShareActivity"
+private const val QUICK_SHARE_RECEIVER_CLASS =
+    "dev.jason.gboardpatches.extension.webclipboard.GboardQuickShareReceiver"
 private const val ACTION_SEND = "android.intent.action.SEND"
 private const val ACTION_SEND_MULTIPLE = "android.intent.action.SEND_MULTIPLE"
 private const val ACTION_QS_TILE = "android.service.quicksettings.action.QS_TILE"
