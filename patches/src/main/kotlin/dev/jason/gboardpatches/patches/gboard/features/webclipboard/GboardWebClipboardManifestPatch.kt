@@ -119,6 +119,9 @@ internal fun applyGboardWebClipboardManifest(document: Document) {
     ).apply {
         setManifestAndroidAttribute("exported", "true")
         setManifestAndroidAttribute("label", "Gửi sang Mac")
+        setManifestAndroidAttribute("icon", "@drawable/ic_airbridge_mac")
+        setManifestAndroidAttribute("roundIcon", "@drawable/ic_airbridge_mac")
+        setManifestAndroidAttribute("taskAffinity", "dev.jason.gboardpatches.airbridge")
         setManifestAndroidAttribute("theme", "@android:style/Theme.Translucent.NoTitleBar")
         setManifestAndroidAttribute("excludeFromRecents", "true")
     }
@@ -132,7 +135,10 @@ internal fun applyGboardWebClipboardManifest(document: Document) {
         QUICK_SHARE_ACTIVITY_CLASS,
     ).apply {
         setManifestAndroidAttribute("exported", "true")
-        setManifestAndroidAttribute("label", "Quick Share (LAN)")
+        setManifestAndroidAttribute("label", "Quick Share")
+        setManifestAndroidAttribute("icon", "@drawable/ic_quickshare_launcher")
+        setManifestAndroidAttribute("roundIcon", "@drawable/ic_quickshare_launcher")
+        setManifestAndroidAttribute("taskAffinity", "dev.jason.gboardpatches.quickshare")
         setManifestAndroidAttribute("theme", "@android:style/Theme.Translucent.NoTitleBar")
         setManifestAndroidAttribute("excludeFromRecents", "true")
     }
@@ -168,12 +174,18 @@ private fun ensureShareIntentFilter(
 
 context(context: ResourcePatchContext)
 private fun copyWebClipboardTileDrawable() = with(context) {
-    val resourcePath = "$WEB_CLIPBOARD_RESOURCE_ROOT/drawable/ic_web_clipboard_tile.xml"
-    val bytes = object {}.javaClass.classLoader.getResourceAsStream(resourcePath)?.use { it.readBytes() }
-        ?: error("Web Clipboard tile drawable resource \"$resourcePath\" not found")
-    val targetFile = this["res/drawable/ic_web_clipboard_tile.xml", false]
-    targetFile.parentFile?.mkdirs()
-    targetFile.outputStream().use { it.write(bytes) }
+    listOf(
+        "ic_web_clipboard_tile.xml",
+        "ic_quickshare_launcher.xml",
+        "ic_airbridge_mac.xml",
+    ).forEach { fileName ->
+        val resourcePath = "$WEB_CLIPBOARD_RESOURCE_ROOT/drawable/$fileName"
+        val bytes = object {}.javaClass.classLoader.getResourceAsStream(resourcePath)?.use { it.readBytes() }
+            ?: error("Web Clipboard drawable resource \"$resourcePath\" not found")
+        val targetFile = this["res/drawable/$fileName", false]
+        targetFile.parentFile?.mkdirs()
+        targetFile.outputStream().use { it.write(bytes) }
+    }
 }
 
 private val WEB_CLIPBOARD_PERMISSIONS = listOf(

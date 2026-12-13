@@ -1,0 +1,22 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <!-- Sleek macOS-style indigo circular badge -->
+    <path
+        android:fillColor="#5856D6"
+        android:pathData="M24,2C11.85,2 2,11.85 2,24C2,36.15 11.85,46 24,46C36.15,46 46,36.15 46,24C46,11.85 36.15,2 24,2Z" />
+    <!-- MacBook screen frame -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M14,15C12.9,15 12,15.9 12,17V29C12,30.1 12.9,31 14,31H34C35.1,31 36,30.1 36,29V17C36,15.9 35.1,15 34,15H14ZM14.8,17.8H33.2V28.2H14.8V17.8Z" />
+    <!-- MacBook base bar -->
+    <path
+        android:fillColor="#E5E5FF"
+        android:pathData="M9.5,32.5H38.5C38.5,33.9 37.3,35 35.8,35H12.2C10.7,35 9.5,33.9 9.5,32.5Z" />
+    <!-- Upward send arrow inside screen -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M24,19.2L28.4,23.6H25.6V26.8H22.4V23.6H19.6L24,19.2Z" />
+</vector>
